@@ -74,7 +74,7 @@ func main() {
 		cfg.Security.CookieTTL,
 	)
 	readLimiter := security.NewIPRateLimiter(cfg.RateLimit.ReadPerMinute, time.Minute, cfg.Security.TrustProxyHeaders)
-	aiLimiter := security.NewIPRateLimiter(cfg.RateLimit.AIPerHour, time.Hour, cfg.Security.TrustProxyHeaders)
+	aiLimiter := security.NewIPRateLimiter(cfg.RateLimit.AIPerDay, 24*time.Hour, cfg.Security.TrustProxyHeaders)
 
 	// Use Cases
 	rosterUC := roster.NewUseCase(teamRepo, playerRepo, salaryCapSvc)
@@ -87,6 +87,7 @@ func main() {
 		cookieMgr,
 		cfg.Security.TurnstileSiteKey,
 		cfg.Security.TrustProxyHeaders,
+		cfg.Security.VIPPasscode,
 	)
 	rosterHandler := handler.NewRosterHandler(rosterUC)
 	tradeHandler := handler.NewTradeHandler(tradeUC)

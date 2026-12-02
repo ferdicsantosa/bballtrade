@@ -22,7 +22,7 @@ type TurnstileVerifier interface {
 }
 
 type SessionCookieManager interface {
-	Issue(w http.ResponseWriter, remoteIP string) time.Time
-	Verify(r *http.Request) (bool, time.Time)
+	Issue(w http.ResponseWriter, remoteIP string, isVIP bool) time.Time
+	Verify(r *http.Request) (verified bool, isVIP bool, expiresAt time.Time)
 	Clear(w http.ResponseWriter)
 }

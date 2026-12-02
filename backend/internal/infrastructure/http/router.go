@@ -67,12 +67,12 @@ func NewRouter(deps RouterDeps) http.Handler {
 			r.Get("/players", deps.RosterHandler.SearchPlayers)
 		})
 
-		// Protected AI Trade Simulation endpoints (Verified Cookie + Strict AI IP Rate Limit)
+		// Protected AI Trade Simulation endpoints (Verified Cookie + 10/day IP Limit, bypassed for VIP pass)
 		r.Route("/trades", func(r chi.Router) {
-			if deps.AIRateLimiter != nil {
-				r.Use(deps.AIRateLimiter.Middleware)
-			}
 			r.Use(deps.SecurityHandler.RequireVerifiedHuman)
+			if deps.AIRateLimiter != nil {
+				r.Use(deps.AIRateLimiter.MiddlewareWithSkip(deps.SecurityHandler.IsVIPRequest))
+			}
 
 			r.Post("/find-by-target", deps.TradeHandler.FindByTarget)
 			r.Post("/find-by-offer", deps.TradeHandler.FindByOffer)

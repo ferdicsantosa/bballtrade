@@ -28,7 +28,7 @@ const TEST_SITE_KEY = "1x00000000000000000000AA";
 interface VerificationGateProps {
   open: boolean;
   onClose: () => void;
-  onVerified: (expiresAt: string) => void;
+  onVerified: (expiresAt: string, isVIP: boolean) => void;
 }
 
 export function VerificationGate({
@@ -39,6 +39,8 @@ export function VerificationGate({
   const [challenge, setChallenge] = useState<CaptchaResponse | null>(null);
   const [captchaAnswer, setCaptchaAnswer] = useState("");
   const [honeypot, setHoneypot] = useState("");
+  const [showVipInput, setShowVipInput] = useState(false);
+  const [vipPasscode, setVipPasscode] = useState("");
   const [turnstileToken, setTurnstileToken] = useState("");
   const [loadingCaptcha, setLoadingCaptcha] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -153,8 +155,9 @@ export function VerificationGate({
         captcha_id: challenge.captcha_id,
         captcha_answer: captchaAnswer.trim(),
         website: honeypot,
+        vip_passcode: vipPasscode.trim() || undefined,
       });
-      onVerified(res.expires_at);
+      onVerified(res.expires_at, res.vip);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Verification failed");
       loadCaptcha();
@@ -257,6 +260,29 @@ export function VerificationGate({
               autoComplete="off"
               className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-center font-mono text-base font-bold tracking-[0.3em] text-white placeholder:tracking-normal placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
             />
+          </div>
+
+          {/* Optional Owner / Demo VIP Pass (Collapsed by Default) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowVipInput((v) => !v)}
+              className="text-[11px] font-medium text-slate-400 underline decoration-slate-600 underline-offset-2 hover:text-sky-400"
+            >
+              {showVipInput
+                ? "Hide Owner / VIP Pass"
+                : "Have an Owner / Demo VIP Pass?"}
+            </button>
+            {showVipInput && (
+              <input
+                type="password"
+                value={vipPasscode}
+                onChange={(e) => setVipPasscode(e.target.value)}
+                placeholder="Enter VIP passcode (bypasses 10/day limit)"
+                autoComplete="off"
+                className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+              />
+            )}
           </div>
 
           {error && (

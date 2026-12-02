@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -15,6 +16,7 @@ type SecurityHandler struct {
 	cookies           port.SessionCookieManager
 	turnstileSiteKey  string
 	trustProxyHeaders bool
+	vipPasscode       string
 }
 
 func NewSecurityHandler(
@@ -23,6 +25,7 @@ func NewSecurityHandler(
 	cookies port.SessionCookieManager,
 	turnstileSiteKey string,
 	trustProxyHeaders bool,
+	vipPasscode string,
 ) *SecurityHandler {
 	return &SecurityHandler{
 		captcha:           captcha,
@@ -30,6 +33,7 @@ func NewSecurityHandler(
 		cookies:           cookies,
 		turnstileSiteKey:  turnstileSiteKey,
 		trustProxyHeaders: trustProxyHeaders,
+		vipPasscode:       strings.TrimSpace(vipPasscode),
 	}
 }
 
@@ -52,7 +56,8 @@ type verifyHumanRequest struct {
 	TurnstileToken string `json:"turnstile_token"`
 	CaptchaID      string `json:"captcha_id"`
 	CaptchaAnswer  string `json:"captcha_answer"`
-	Website        string `json:"website"` // Honeypot field — must stay empty for real humans.
+	Website        string `json:"website"`      // Honeypot field — must stay empty for real humans.
+	VIPPasscode    string `json:"vip_passcode"` // Optional owner/demo pass to bypass daily AI quota.
 }
 
 // VerifyHuman checks Honeypot + Cloudflare Turnstile + SVG CAPTCHA, then issues an HttpOnly signed cookie.
@@ -87,18 +92,31 @@ func (h *SecurityHandler) VerifyHuman(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expiresAt := h.cookies.Issue(w, remoteIP)
+	// Optional VIP Pass check (disabled when VIP_PASSCODE env is empty)
+	isVIP := false
+	providedPass := strings.TrimSpace(req.VIPPasscode)
+	if providedPass != "" {
+		if h.vipPasscode == "" || subtle.ConstantTimeCompare([]byte(providedPass), []byte(h.vipPasscode)) != 1 {
+			WriteError(w, http.StatusForbidden, "invalid VIP passcode")
+			return
+		}
+		isVIP = true
+	}
+
+	expiresAt := h.cookies.Issue(w, remoteIP, isVIP)
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"verified":   true,
+		"vip":        isVIP,
 		"expires_at": expiresAt,
 	})
 }
 
 // GetStatus reports whether the current browser holds a valid signed verification cookie.
 func (h *SecurityHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
-	verified, expiresAt := h.cookies.Verify(r)
+	verified, isVIP, expiresAt := h.cookies.Verify(r)
 	resp := map[string]any{
 		"verified":           verified,
+		"vip":                isVIP,
 		"turnstile_site_key": h.turnstileSiteKey,
 	}
 	if verified {
@@ -110,10 +128,16 @@ func (h *SecurityHandler) GetStatus(w http.ResponseWriter, r *http.Request) {
 // RequireVerifiedHuman blocks requests without a valid signed verification cookie.
 func (h *SecurityHandler) RequireVerifiedHuman(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ok, _ := h.cookies.Verify(r); !ok {
+		if ok, _, _ := h.cookies.Verify(r); !ok {
 			WriteError(w, http.StatusForbidden, "human verification required — please complete the Turnstile and CAPTCHA check")
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// IsVIPRequest returns true if the request carries a valid signed VIP cookie.
+func (h *SecurityHandler) IsVIPRequest(r *http.Request) bool {
+	ok, isVIP, _ := h.cookies.Verify(r)
+	return ok && isVIP
 }

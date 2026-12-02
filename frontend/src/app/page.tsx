@@ -59,6 +59,7 @@ export default function HomePage() {
 
   // Security Gate
   const [verified, setVerified] = useState(false);
+  const [isVIP, setIsVIP] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
 
   // AI Results
@@ -81,6 +82,7 @@ export default function HomePage() {
         setTeams(teamsData.teams);
         setThresholds(teamsData.thresholds);
         setVerified(secStatus.verified);
+        setIsVIP(Boolean(secStatus.vip));
 
         if (teamsData.teams.length >= 2) {
           const lal =
@@ -328,7 +330,7 @@ export default function HomePage() {
               {verified ? (
                 <>
                   <ShieldCheck className="h-4 w-4" />
-                  Verified Human
+                  {isVIP ? "VIP Pass Active" : "Verified Human"}
                 </>
               ) : (
                 <>
@@ -697,8 +699,9 @@ export default function HomePage() {
       <VerificationGate
         open={gateOpen}
         onClose={() => setGateOpen(false)}
-        onVerified={() => {
+        onVerified={(_expiresAt, vip) => {
           setVerified(true);
+          setIsVIP(vip);
           setGateOpen(false);
         }}
       />

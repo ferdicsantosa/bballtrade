@@ -346,74 +346,95 @@ func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeReque
 	rosterA, _ := uc.players.ListByTeamID(ctx, teamA.ID)
 	rosterB, _ := uc.players.ListByTeamID(ctx, teamB.ID)
 
-	// Determine headline tier for historical trade comps
-	headlineTier := highestTier(append(append([]entity.Player{}, playersA...), playersB...))
-	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(headlineTier), 6)
+	// Determine headline tier for historical trade comps, excluding comps mentioning the exact traded players
+	// so the LLM never confuses a past real-life trade with the current hypothetical trade direction.
+	allTraded := append(append([]entity.Player{}, playersA...), playersB...)
+	headlineTier := highestTier(allTraded)
+	rawComps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(headlineTier), 10)
+	comps := filterConflictingComps(rawComps, allTraded, 5)
+
+	valA := sumMarketValue(playersA)
+	valB := sumMarketValue(playersB)
 
 	prompt := fmt.Sprintf(`MODE 2 — HEAD-TO-HEAD TRADE EVALUATOR
-Team A: %s (%s, direction=%s, current_payroll=$%.2fM, post_trade_payroll=$%.2fM, cap_status=%s)
-Team A Sends Players:
-%s
-Team A Sends Picks: %s
 
-Team B: %s (%s, direction=%s, current_payroll=$%.2fM, post_trade_payroll=$%.2fM, cap_status=%s)
-Team B Sends Players:
-%s
-Team B Sends Picks: %s
+READ CAREFULLY — WHO ACQUIRES WHOM IN THIS HYPOTHETICAL TRADE:
+1. %s (%s) ACQUIRES / RECEIVES: %s (plus picks: %s)
+   - %s is GIVING UP: %s (plus picks: %s)
+   - Incoming player value for %s = %d vs Outgoing player value = %d (Net for %s: %+d)
 
-Deterministic Salary Matching Report:
+2. %s (%s) ACQUIRES / RECEIVES: %s (plus picks: %s)
+   - %s is GIVING UP: %s (plus picks: %s)
+   - Incoming player value for %s = %d vs Outgoing player value = %d (Net for %s: %+d)
+
+Full Profiles of Players JOINING %s (coming from %s):
+%s
+
+Full Profiles of Players JOINING %s (coming from %s):
+%s
+
+Deterministic Salary Cap Report:
+- %s: current $%.2fM -> post-trade $%.2fM (%s), filler needed: $%.2fM
+- %s: current $%.2fM -> post-trade $%.2fM (%s), filler needed: $%.2fM
 - Overall Cap Legal: %v
-- %s Filler Needed: $%.2fM
-- %s Filler Needed: $%.2fM
 - Warnings: %s
 
-Team A Bench/Other Roster (if %s needs to add filler):
+%s Bench/Other Roster (available if %s needs to add filler):
 %s
 
-Team B Bench/Other Roster (if %s needs to add filler):
+%s Bench/Other Roster (available if %s needs to add filler):
 %s
 
-Historical Benchmark NBA Trades:
+Historical Benchmark NBA Trades (general market pricing reference):
 %s
 
 Task:
-Evaluate whether this trade is equal in value based on contracts, current market value, age/potential, and historical comps.
-- fairness_score: 0 = heavily favors %s, 50 = dead equal, 100 = heavily favors %s.
-- verdict: "equal" (score 44-56), "favors_team_a" (score > 56), or "favors_team_b" (score < 44).
-- If unequal OR if salary filler is needed, specify exactly which team must add value, recommend specific filler player(s) from that team's roster and/or exact 1st-round or 2nd-round draft picks.
+Evaluate this hypothetical trade using the EXACT acquisitions listed above.
+- Scoring scale:
+  * 0..43   => favors %s (Team B) — %s got the better/younger asset, so %s MUST ADD draft picks/fillers.
+  * 44..56  => equal / fair trade.
+  * 57..100 => favors %s (Team A) — %s got the better/younger asset, so %s MUST ADD draft picks/fillers.
 
-Return JSON with this exact schema:
+Return strictly valid JSON with this exact schema (fill team_a_receives and team_b_receives FIRST to lock in the direction):
 {
+  "team_a_receives": "%s",
+  "team_b_receives": "%s",
   "fairness_score": 50,
   "verdict": "equal",
-  "summary": "2-3 sentence executive GM verdict referencing contracts, age/potential, and comparable past trades.",
+  "summary": "2-3 sentence executive GM verdict stating who ACQUIRES whom, referencing age, contract, market value, and historical comps.",
   "balancing": {
     "team_that_needs_to_add": "none or %s or %s",
-    "recommended_picks": ["e.g. 1 Unprotected 1st Round Pick"],
-    "recommended_fillers": ["Player Name if needed"],
-    "explanation": "Clear explanation of why these picks/fillers balance the trade."
+    "recommended_picks": ["e.g. 2 Unprotected 1st Round Picks"],
+    "recommended_fillers": ["Bench player name from the favored team if needed"],
+    "explanation": "Why the favored team needs to add these picks/fillers to make the trade fair."
   },
   "player_breakdowns": [
     {
       "player_name": "Player Name",
-      "team_abbr": "Team Abbr",
+      "team_abbr": "Current Team Abbr",
       "contract_grade": "A / B+ / C / D",
       "value_summary": "1-2 sentences on contract efficiency, market value, and upside."
     }
   ]
 }`,
-		teamA.Name, teamA.Abbreviation, teamA.TeamDirection, millions(teamA.TotalPayrollUSD), millions(salaryCheck.TeamA.PostTradePayrollUSD), salaryCheck.TeamA.PostTradeCapStatus,
-		formatRosterLines(playersA, 10), formatPicks(req.TeamAPicks),
-		teamB.Name, teamB.Abbreviation, teamB.TeamDirection, millions(teamB.TotalPayrollUSD), millions(salaryCheck.TeamB.PostTradePayrollUSD), salaryCheck.TeamB.PostTradeCapStatus,
-		formatRosterLines(playersB, 10), formatPicks(req.TeamBPicks),
+		teamA.Name, teamA.Abbreviation, joinPlayerNames(playersB), formatPicks(req.TeamBPicks),
+		teamA.Abbreviation, joinPlayerNames(playersA), formatPicks(req.TeamAPicks),
+		teamA.Abbreviation, valB, valA, teamA.Abbreviation, valB-valA,
+		teamB.Name, teamB.Abbreviation, joinPlayerNames(playersA), formatPicks(req.TeamAPicks),
+		teamB.Abbreviation, joinPlayerNames(playersB), formatPicks(req.TeamBPicks),
+		teamB.Abbreviation, valA, valB, teamB.Abbreviation, valA-valB,
+		teamA.Abbreviation, teamB.Abbreviation, formatRosterLines(playersB, 10),
+		teamB.Abbreviation, teamA.Abbreviation, formatRosterLines(playersA, 10),
+		teamA.Abbreviation, millions(teamA.TotalPayrollUSD), millions(salaryCheck.TeamA.PostTradePayrollUSD), salaryCheck.TeamA.PostTradeCapStatus, millions(salaryCheck.TeamA.FillerNeededUSD),
+		teamB.Abbreviation, millions(teamB.TotalPayrollUSD), millions(salaryCheck.TeamB.PostTradePayrollUSD), salaryCheck.TeamB.PostTradeCapStatus, millions(salaryCheck.TeamB.FillerNeededUSD),
 		salaryCheck.OverallCapLegal,
-		teamA.Abbreviation, millions(salaryCheck.TeamA.FillerNeededUSD),
-		teamB.Abbreviation, millions(salaryCheck.TeamB.FillerNeededUSD),
 		strings.Join(salaryCheck.SummaryWarnings, " | "),
-		teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 8),
-		teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 8),
+		teamA.Abbreviation, teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 8),
+		teamB.Abbreviation, teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 8),
 		formatHistoricalLines(comps),
-		teamB.Abbreviation, teamA.Abbreviation,
+		teamB.Abbreviation, teamB.Abbreviation, teamB.Abbreviation,
+		teamA.Abbreviation, teamA.Abbreviation, teamA.Abbreviation,
+		joinPlayerNames(playersB), joinPlayerNames(playersA),
 		teamA.Abbreviation, teamB.Abbreviation,
 	)
 
@@ -428,14 +449,18 @@ Return JSON with this exact schema:
 		return nil, err
 	}
 
+	// Clamp score and derive verdict deterministically so meter & badge can never contradict.
+	score := clampScore(aiOut.FairnessScore)
+	verdict := verdictFromScore(score)
+
 	return &dto.EvaluateTradeResponse{
 		TeamA:            *teamA,
 		TeamB:            *teamB,
 		TeamAPlayers:     playersA,
 		TeamBPlayers:     playersB,
 		SalaryCheck:      salaryCheck,
-		FairnessScore:    aiOut.FairnessScore,
-		Verdict:          aiOut.Verdict,
+		FairnessScore:    score,
+		Verdict:          verdict,
 		Summary:          aiOut.Summary,
 		Balancing:        aiOut.Balancing,
 		PlayerBreakdowns: aiOut.PlayerBreakdowns,
@@ -594,4 +619,62 @@ func excludeIDs(players []entity.Player, exclude []string) []entity.Player {
 
 func millions(usd int64) float64 {
 	return float64(usd) / 1_000_000.0
+}
+
+func sumMarketValue(players []entity.Player) int {
+	total := 0
+	for _, p := range players {
+		total += p.MarketValue
+	}
+	return total
+}
+
+func joinPlayerNames(players []entity.Player) string {
+	names := make([]string, 0, len(players))
+	for _, p := range players {
+		names = append(names, p.Name)
+	}
+	return strings.Join(names, ", ")
+}
+
+func clampScore(score int) int {
+	if score < 0 {
+		return 0
+	}
+	if score > 100 {
+		return 100
+	}
+	return score
+}
+
+func verdictFromScore(score int) string {
+	switch {
+	case score >= 57:
+		return "favors_team_a"
+	case score <= 43:
+		return "favors_team_b"
+	default:
+		return "equal"
+	}
+}
+
+func filterConflictingComps(comps []entity.HistoricalTrade, traded []entity.Player, limit int) []entity.HistoricalTrade {
+	out := make([]entity.HistoricalTrade, 0, limit)
+	for _, c := range comps {
+		text := strings.ToLower(c.Title + " " + c.Summary)
+		conflict := false
+		for _, p := range traded {
+			if p.Name != "" && strings.Contains(text, strings.ToLower(p.Name)) {
+				conflict = true
+				break
+			}
+		}
+		if !conflict {
+			out = append(out, c)
+			if len(out) >= limit {
+				break
+			}
+		}
+	}
+	return out
 }

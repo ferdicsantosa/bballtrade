@@ -64,11 +64,15 @@ export const api = {
     captcha_id: string;
     captcha_answer: string;
     website: string;
+    vip_passcode?: string;
   }) =>
-    request<{ verified: boolean; expires_at: string }>("/v1/security/verify", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    request<{ verified: boolean; vip: boolean; expires_at: string }>(
+      "/v1/security/verify",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    ),
 
   getTeams: () =>
     request<{ thresholds: CapThresholds; teams: TeamWithPayroll[] }>(

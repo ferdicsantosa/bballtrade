@@ -55,6 +55,7 @@ func (s ServerConfig) Addr() string {
 }
 
 type DatabaseConfig struct {
+	URL             string
 	Host            string
 	Port            string
 	User            string
@@ -69,6 +70,9 @@ type DatabaseConfig struct {
 }
 
 func (d DatabaseConfig) DSN() string {
+	if d.URL != "" {
+		return d.URL
+	}
 	return fmt.Sprintf(
 		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		d.User, d.Password, d.Host, d.Port, d.Name, d.SSLMode,
@@ -96,11 +100,12 @@ type SecurityConfig struct {
 	CookieSameSite     string
 	CookieTTL          time.Duration
 	TrustProxyHeaders  bool
+	VIPPasscode        string
 }
 
 type RateLimitConfig struct {
 	ReadPerMinute int
-	AIPerHour     int
+	AIPerDay      int
 }
 
 // Load reads configuration from environment variables with sensible local-first defaults.
@@ -108,7 +113,7 @@ func Load() *Config {
 	return &Config{
 		Server: ServerConfig{
 			Host:               getEnv("SERVER_HOST", "0.0.0.0"),
-			Port:               getEnv("SERVER_PORT", "8080"),
+			Port:               getEnv("PORT", getEnv("SERVER_PORT", "8080")),
 			CORSAllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
 			ReadTimeout:        getDuration("SERVER_READ_TIMEOUT", 30*time.Second),
 			WriteTimeout:       getDuration("SERVER_WRITE_TIMEOUT", 60*time.Second),
@@ -116,6 +121,7 @@ func Load() *Config {
 			ShutdownTimeout:    getDuration("SERVER_SHUTDOWN_TIMEOUT", 15*time.Second),
 		},
 		Database: DatabaseConfig{
+			URL:             getEnv("DATABASE_URL", ""),
 			Host:            getEnv("DB_HOST", "localhost"),
 			Port:            getEnv("DB_PORT", "5432"),
 			User:            getEnv("DB_USER", "postgres"),
@@ -147,10 +153,11 @@ func Load() *Config {
 			CookieSameSite:     getEnv("COOKIE_SAMESITE", "Lax"),
 			CookieTTL:          getDuration("COOKIE_TTL", 30*time.Minute),
 			TrustProxyHeaders:  getBool("TRUST_PROXY_HEADERS", false),
+			VIPPasscode:        getEnv("VIP_PASSCODE", ""),
 		},
 		RateLimit: RateLimitConfig{
 			ReadPerMinute: getInt("RATE_LIMIT_READ_PER_MIN", 60),
-			AIPerHour:     getInt("RATE_LIMIT_AI_PER_HOUR", 15),
+			AIPerDay:      getInt("RATE_LIMIT_AI_PER_DAY", 10),
 		},
 	}
 }

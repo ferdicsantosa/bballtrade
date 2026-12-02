@@ -13,7 +13,7 @@ import (
 
 const VerifiedCookieName = "bball_verified"
 
-// CookieManager issues and verifies HMAC-SHA256 signed HttpOnly cookies for verified humans.
+// CookieManager issues and verifies HMAC-SHA256 signed HttpOnly cookies for verified humans (and optional VIP bypass).
 type CookieManager struct {
 	secret   []byte
 	secure   bool
@@ -40,11 +40,16 @@ func NewCookieManager(secret string, secure bool, sameSiteStr string, ttl time.D
 	}
 }
 
-func (m *CookieManager) Issue(w http.ResponseWriter, remoteIP string) time.Time {
+func (m *CookieManager) Issue(w http.ResponseWriter, remoteIP string, isVIP bool) time.Time {
 	expiresAt := time.Now().Add(m.ttl)
 	expUnix := strconv.FormatInt(expiresAt.Unix(), 10)
-	sig := m.sign(expUnix)
-	value := fmt.Sprintf("%s.%s", expUnix, sig)
+	vipFlag := "0"
+	if isVIP {
+		vipFlag = "1"
+	}
+	payload := fmt.Sprintf("%s.%s", expUnix, vipFlag)
+	sig := m.sign(payload)
+	value := fmt.Sprintf("%s.%s", payload, sig)
 
 	http.SetCookie(w, &http.Cookie{
 		Name:     VerifiedCookieName,
@@ -59,33 +64,34 @@ func (m *CookieManager) Issue(w http.ResponseWriter, remoteIP string) time.Time 
 	return expiresAt
 }
 
-func (m *CookieManager) Verify(r *http.Request) (bool, time.Time) {
+func (m *CookieManager) Verify(r *http.Request) (bool, bool, time.Time) {
 	cookie, err := r.Cookie(VerifiedCookieName)
 	if err != nil || cookie == nil {
-		return false, time.Time{}
+		return false, false, time.Time{}
 	}
 
 	parts := strings.Split(cookie.Value, ".")
-	if len(parts) != 2 {
-		return false, time.Time{}
+	if len(parts) != 3 {
+		return false, false, time.Time{}
 	}
 
-	expUnixStr, providedSig := parts[0], parts[1]
-	expectedSig := m.sign(expUnixStr)
+	expUnixStr, vipFlag, providedSig := parts[0], parts[1], parts[2]
+	payload := fmt.Sprintf("%s.%s", expUnixStr, vipFlag)
+	expectedSig := m.sign(payload)
 	if !hmac.Equal([]byte(providedSig), []byte(expectedSig)) {
-		return false, time.Time{}
+		return false, false, time.Time{}
 	}
 
 	expUnix, err := strconv.ParseInt(expUnixStr, 10, 64)
 	if err != nil {
-		return false, time.Time{}
+		return false, false, time.Time{}
 	}
 	expiresAt := time.Unix(expUnix, 0)
 	if time.Now().After(expiresAt) {
-		return false, time.Time{}
+		return false, false, time.Time{}
 	}
 
-	return true, expiresAt
+	return true, vipFlag == "1", expiresAt
 }
 
 func (m *CookieManager) Clear(w http.ResponseWriter) {

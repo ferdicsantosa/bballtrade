@@ -22,6 +22,9 @@ backend/files/etc/bballtrade/.env
 frontend/files/etc/bballtrade/.env
 files/etc/bballtrade/.env
 
+# Local-only personal deployment notes
+docs/deploy-free.md
+
 # IDE
 .vscode/
 .idea/

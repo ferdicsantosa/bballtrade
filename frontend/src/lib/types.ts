@@ -140,6 +140,7 @@ export interface CaptchaResponse {
 
 export interface SecurityStatusResponse {
   verified: boolean;
+  vip?: boolean;
   expires_at?: string;
   turnstile_site_key: string;
 }

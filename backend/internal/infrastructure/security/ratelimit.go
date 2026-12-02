@@ -68,19 +68,30 @@ func (rl *IPRateLimiter) Allow(ip string) bool {
 }
 
 func (rl *IPRateLimiter) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := ExtractClientIP(r, rl.trustProxyHeaders)
-		if !rl.Allow(ip) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"success": false,
-				"error":   "rate limit exceeded — please wait before making more requests",
-			})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return rl.MiddlewareWithSkip(nil)(next)
+}
+
+// MiddlewareWithSkip enforces the IP rate limit unless skipFn returns true (e.g. verified VIP pass).
+func (rl *IPRateLimiter) MiddlewareWithSkip(skipFn func(*http.Request) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if skipFn != nil && skipFn(r) {
+				next.ServeHTTP(w, r)
+				return
+			}
+			ip := ExtractClientIP(r, rl.trustProxyHeaders)
+			if !rl.Allow(ip) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"success": false,
+					"error":   "daily AI usage limit reached (10/day) — please try again later or enter a VIP pass",
+				})
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // ExtractClientIP resolves the visitor IP, optionally trusting Cloudflare/proxy headers in production.

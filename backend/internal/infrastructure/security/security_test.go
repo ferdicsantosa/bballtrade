@@ -51,7 +51,7 @@ func TestCookieManager_IssueAndVerify(t *testing.T) {
 	mgr := NewCookieManager("super-secret-key", false, "Lax", 10*time.Minute)
 
 	rec := httptest.NewRecorder()
-	mgr.Issue(rec, "127.0.0.1")
+	mgr.Issue(rec, "127.0.0.1", true)
 
 	cookies := rec.Result().Cookies()
 	if len(cookies) != 1 || cookies[0].Name != VerifiedCookieName {
@@ -61,9 +61,9 @@ func TestCookieManager_IssueAndVerify(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/security/status", nil)
 	req.AddCookie(cookies[0])
 
-	ok, exp := mgr.Verify(req)
-	if !ok || exp.Before(time.Now()) {
-		t.Fatalf("expected valid cookie, got ok=%v exp=%v", ok, exp)
+	ok, isVIP, exp := mgr.Verify(req)
+	if !ok || !isVIP || exp.Before(time.Now()) {
+		t.Fatalf("expected valid VIP cookie, got ok=%v vip=%v exp=%v", ok, isVIP, exp)
 	}
 
 	// Tampered cookie must be rejected
@@ -71,7 +71,7 @@ func TestCookieManager_IssueAndVerify(t *testing.T) {
 	tampered.Value = tampered.Value + "a"
 	reqBad := httptest.NewRequest(http.MethodGet, "/v1/security/status", nil)
 	reqBad.AddCookie(&tampered)
-	if ok, _ := mgr.Verify(reqBad); ok {
+	if ok, _, _ := mgr.Verify(reqBad); ok {
 		t.Fatalf("expected tampered cookie to fail verification")
 	}
 }

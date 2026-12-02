@@ -1,0 +1,597 @@
+package trade
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/ferdicsantosa/bballtrade/backend/internal/application/dto"
+	"github.com/ferdicsantosa/bballtrade/backend/internal/application/port"
+	"github.com/ferdicsantosa/bballtrade/backend/internal/domain/entity"
+	"github.com/ferdicsantosa/bballtrade/backend/internal/domain/repository"
+	"github.com/ferdicsantosa/bballtrade/backend/internal/domain/service"
+)
+
+const gmSystemPrompt = `You are an elite NBA Front Office General Manager and Salary Cap Analyst.
+Evaluate NBA trades realistically using:
+1. Contract value & years remaining (team-friendly rookie/prime deals add value; aging supermax contracts reduce trade value).
+2. Current production (PPG, RPG, APG) and two-way impact.
+3. Age & potential upside curve (young high-upside players carry premium value).
+4. Team direction (contenders value win-now stars/wings; rebuilding teams value young talent and 1st-round picks).
+5. Draft pick valuation benchmarks:
+   - Unprotected 1st-round pick (especially from an aging/rebuilding team) = high asset.
+   - Protected 1st-round pick (top-10 / lottery protected) = medium-high asset.
+   - 2nd-round picks = sweetener/role-player asset.
+   We do NOT track real-world team pick inventory; estimate how many 1st or 2nd-round picks are needed to make value equal.
+6. Ground your valuations in the provided Historical NBA Trade Comps.
+7. ALWAYS respond with strictly valid JSON matching the requested schema. Do NOT wrap output in markdown code fences.`
+
+type UseCase struct {
+	teams        repository.TeamRepository
+	players      repository.PlayerRepository
+	history      repository.HistoricalTradeRepository
+	capSvc       *service.SalaryCapService
+	llm          port.LLMProvider
+	defaultModel string
+}
+
+func NewUseCase(
+	teams repository.TeamRepository,
+	players repository.PlayerRepository,
+	history repository.HistoricalTradeRepository,
+	capSvc *service.SalaryCapService,
+	llm port.LLMProvider,
+	defaultModel string,
+) *UseCase {
+	if defaultModel == "" {
+		defaultModel = "gemini-3.5-flash-lite"
+	}
+	return &UseCase{
+		teams:        teams,
+		players:      players,
+		history:      history,
+		capSvc:       capSvc,
+		llm:          llm,
+		defaultModel: defaultModel,
+	}
+}
+
+// FindByTarget implements Mode 1a: user picks My Team + a Target Player on another team.
+func (uc *UseCase) FindByTarget(ctx context.Context, req dto.FindByTargetRequest) (*dto.FindTradesResponse, error) {
+	if req.MyTeamID <= 0 || req.TargetTeamID <= 0 || req.TargetPlayerID == "" {
+		return nil, fmt.Errorf("my_team_id, target_team_id, and target_player_id are required")
+	}
+	if req.MyTeamID == req.TargetTeamID {
+		return nil, fmt.Errorf("my_team_id and target_team_id must be different teams")
+	}
+
+	myTeam, err := uc.teams.FindByID(ctx, req.MyTeamID)
+	if err != nil {
+		return nil, fmt.Errorf("load my team: %w", err)
+	}
+	uc.enrichTeamCap(myTeam)
+
+	targetTeam, err := uc.teams.FindByID(ctx, req.TargetTeamID)
+	if err != nil {
+		return nil, fmt.Errorf("load target team: %w", err)
+	}
+	uc.enrichTeamCap(targetTeam)
+
+	targetPlayer, err := uc.players.FindByID(ctx, req.TargetPlayerID)
+	if err != nil {
+		return nil, fmt.Errorf("load target player: %w", err)
+	}
+	if targetPlayer.TeamID != targetTeam.ID {
+		return nil, fmt.Errorf("target player %s does not belong to %s", targetPlayer.Name, targetTeam.Abbreviation)
+	}
+
+	myRoster, err := uc.players.ListByTeamID(ctx, myTeam.ID)
+	if err != nil {
+		return nil, fmt.Errorf("load my roster: %w", err)
+	}
+	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(targetPlayer.PotentialTier), 5)
+
+	prompt := fmt.Sprintf(`MODE 1A — TARGET-FIRST TRADE FINDER
+My Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)
+Target Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)
+Target Player I Want To Acquire: %s
+
+My Team's Available Roster (ONLY propose players from this exact list):
+%s
+
+Historical Benchmark NBA Trades:
+%s
+
+Task:
+Propose 3 realistic trade packages from My Team (%s) to acquire %s from %s.
+- Try to get outgoing salary close to %s's salary ($%.2fM) so it satisfies NBA 125%% + $250K salary matching.
+- If My Team's players alone are worth less than %s, specify how many 1st-round or 2nd-round draft picks My Team should attach (e.g. "2 Unprotected 1st Round Picks").
+- If My Team's package is worth more, specify picks %s should include.
+
+Return JSON with this exact schema:
+{
+  "headline_summary": "1-2 sentence GM overview of what it takes to land this player",
+  "packages": [
+    {
+      "title": "Short package name (e.g. Win-Now Swap / Youth + Picks Package)",
+      "partner_team_abbr": "%s",
+      "partner_team_name": "%s",
+      "my_team_sends_players": ["Exact Player Name from My Team"],
+      "my_team_sends_picks": ["e.g. 1 Unprotected 1st Round Pick"],
+      "my_team_receives_players": ["%s"],
+      "my_team_receives_picks": [],
+      "fairness_score": 50,
+      "verdict": "equal",
+      "gm_reasoning": "2-3 sentences explaining contract, market value, potential, and why both teams consider it."
+    }
+  ]
+}`,
+		myTeam.Name, myTeam.Abbreviation, myTeam.TeamDirection, millions(myTeam.TotalPayrollUSD), myTeam.CapStatus,
+		targetTeam.Name, targetTeam.Abbreviation, targetTeam.TeamDirection, millions(targetTeam.TotalPayrollUSD), targetTeam.CapStatus,
+		formatPlayerLine(*targetPlayer),
+		formatRosterLines(myRoster, 14),
+		formatHistoricalLines(comps),
+		myTeam.Abbreviation, targetPlayer.Name, targetTeam.Abbreviation,
+		targetPlayer.Name, millions(targetPlayer.SalaryUSD),
+		targetPlayer.Name, targetTeam.Abbreviation,
+		targetTeam.Abbreviation, targetTeam.Name, targetPlayer.Name,
+	)
+
+	var aiOut struct {
+		HeadlineSummary string                      `json:"headline_summary"`
+		Packages        []dto.SuggestedTradePackage `json:"packages"`
+	}
+	if err := uc.callLLMJSON(ctx, prompt, &aiOut); err != nil {
+		return nil, err
+	}
+
+	// Attach deterministic Go salary checks for each suggested package
+	myPlayerMap := indexPlayersByName(myRoster)
+	for i := range aiOut.Packages {
+		var outgoing []entity.Player
+		for _, name := range aiOut.Packages[i].MyTeamSendsPlayers {
+			if p, ok := myPlayerMap[strings.ToLower(strings.TrimSpace(name))]; ok {
+				outgoing = append(outgoing, p)
+			}
+		}
+		if len(outgoing) > 0 {
+			check := uc.capSvc.EvaluateTrade(*myTeam, outgoing, *targetTeam, []entity.Player{*targetPlayer})
+			aiOut.Packages[i].SalaryCheck = &check
+		}
+	}
+
+	return &dto.FindTradesResponse{
+		Mode:            "find_by_target",
+		MyTeam:          *myTeam,
+		FocusPlayer:     *targetPlayer,
+		HeadlineSummary: aiOut.HeadlineSummary,
+		Packages:        aiOut.Packages,
+		HistoricalComps: comps,
+	}, nil
+}
+
+// FindByOffer implements Mode 1b: user picks a player on My Team to shop (+ optional Target Team, or AI picks best partner teams).
+func (uc *UseCase) FindByOffer(ctx context.Context, req dto.FindByOfferRequest) (*dto.FindTradesResponse, error) {
+	if req.MyTeamID <= 0 || req.OfferedPlayerID == "" {
+		return nil, fmt.Errorf("my_team_id and offered_player_id are required")
+	}
+
+	myTeam, err := uc.teams.FindByID(ctx, req.MyTeamID)
+	if err != nil {
+		return nil, fmt.Errorf("load my team: %w", err)
+	}
+	uc.enrichTeamCap(myTeam)
+
+	offeredPlayer, err := uc.players.FindByID(ctx, req.OfferedPlayerID)
+	if err != nil {
+		return nil, fmt.Errorf("load offered player: %w", err)
+	}
+	if offeredPlayer.TeamID != myTeam.ID {
+		return nil, fmt.Errorf("offered player %s does not belong to %s", offeredPlayer.Name, myTeam.Abbreviation)
+	}
+
+	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(offeredPlayer.PotentialTier), 5)
+
+	var partnerContext string
+	var targetTeam *entity.TeamWithPayroll
+	var targetRoster []entity.Player
+
+	if req.TargetTeamID != nil && *req.TargetTeamID > 0 {
+		if *req.TargetTeamID == req.MyTeamID {
+			return nil, fmt.Errorf("target_team_id must differ from my_team_id")
+		}
+		targetTeam, err = uc.teams.FindByID(ctx, *req.TargetTeamID)
+		if err != nil {
+			return nil, fmt.Errorf("load target team: %w", err)
+		}
+		uc.enrichTeamCap(targetTeam)
+
+		targetRoster, err = uc.players.ListByTeamID(ctx, targetTeam.ID)
+		if err != nil {
+			return nil, fmt.Errorf("load target roster: %w", err)
+		}
+		partnerContext = fmt.Sprintf(
+			"Selected Partner Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)\nPartner Roster (ONLY propose incoming players from this exact list):\n%s",
+			targetTeam.Name, targetTeam.Abbreviation, targetTeam.TeamDirection, millions(targetTeam.TotalPayrollUSD), targetTeam.CapStatus,
+			formatRosterLines(targetRoster, 14),
+		)
+	} else {
+		// AI Suggest Best Fits across the league: pass compact summary of teams & top salary-matching trade pieces
+		allTeams, err := uc.teams.ListAll(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("list teams: %w", err)
+		}
+		var sb strings.Builder
+		sb.WriteString("Target Team: AI SUGGEST BEST FITS (pick 3 different realistic NBA partner teams from this list):\n")
+		for _, t := range allTeams {
+			if t.ID == myTeam.ID {
+				continue
+			}
+			sb.WriteString(fmt.Sprintf("- %s (%s): direction=%s, payroll=$%.1fM\n", t.Name, t.Abbreviation, t.TeamDirection, millions(t.TotalPayrollUSD)))
+		}
+		partnerContext = sb.String()
+	}
+
+	prompt := fmt.Sprintf(`MODE 1B — OFFER-FIRST TRADE FINDER
+My Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)
+Player I Am Shopping: %s
+
+%s
+
+Historical Benchmark NBA Trades:
+%s
+
+Task:
+Propose 3 realistic return trade packages when %s trades away %s ($%.2fM).
+- Ensure returned salaries reasonably match $%.2fM under 125%% + $250K rules.
+- Balance value with 1st-round or 2nd-round draft picks on whichever side needs to equalize value.
+
+Return JSON with this exact schema:
+{
+  "headline_summary": "1-2 sentence market overview for shopping this player",
+  "packages": [
+    {
+      "title": "Short package title",
+      "partner_team_abbr": "3-letter NBA team abbr",
+      "partner_team_name": "Full NBA team name",
+      "my_team_sends_players": ["%s"],
+      "my_team_sends_picks": [],
+      "my_team_receives_players": ["Player Name(s) from Partner Team"],
+      "my_team_receives_picks": ["e.g. 1 Protected 1st Round Pick"],
+      "fairness_score": 50,
+      "verdict": "equal",
+      "gm_reasoning": "2-3 sentences explaining fit, contract value, potential, and draft pick balance."
+    }
+  ]
+}`,
+		myTeam.Name, myTeam.Abbreviation, myTeam.TeamDirection, millions(myTeam.TotalPayrollUSD), myTeam.CapStatus,
+		formatPlayerLine(*offeredPlayer),
+		partnerContext,
+		formatHistoricalLines(comps),
+		myTeam.Abbreviation, offeredPlayer.Name, millions(offeredPlayer.SalaryUSD),
+		millions(offeredPlayer.SalaryUSD),
+		offeredPlayer.Name,
+	)
+
+	var aiOut struct {
+		HeadlineSummary string                      `json:"headline_summary"`
+		Packages        []dto.SuggestedTradePackage `json:"packages"`
+	}
+	if err := uc.callLLMJSON(ctx, prompt, &aiOut); err != nil {
+		return nil, err
+	}
+
+	// If a specific target team was selected, attach deterministic salary checks
+	if targetTeam != nil && len(targetRoster) > 0 {
+		targetMap := indexPlayersByName(targetRoster)
+		for i := range aiOut.Packages {
+			var incoming []entity.Player
+			for _, name := range aiOut.Packages[i].MyTeamReceives {
+				if p, ok := targetMap[strings.ToLower(strings.TrimSpace(name))]; ok {
+					incoming = append(incoming, p)
+				}
+			}
+			if len(incoming) > 0 {
+				check := uc.capSvc.EvaluateTrade(*myTeam, []entity.Player{*offeredPlayer}, *targetTeam, incoming)
+				aiOut.Packages[i].SalaryCheck = &check
+			}
+		}
+	}
+
+	return &dto.FindTradesResponse{
+		Mode:            "find_by_offer",
+		MyTeam:          *myTeam,
+		FocusPlayer:     *offeredPlayer,
+		HeadlineSummary: aiOut.HeadlineSummary,
+		Packages:        aiOut.Packages,
+		HistoricalComps: comps,
+	}, nil
+}
+
+// EvaluateTrade implements Mode 2: Head-to-Head Trade Evaluator with deterministic cap math + AI balancing.
+func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeRequest) (*dto.EvaluateTradeResponse, error) {
+	if req.TeamAID <= 0 || req.TeamBID <= 0 || req.TeamAID == req.TeamBID {
+		return nil, fmt.Errorf("two distinct team IDs are required")
+	}
+	if len(req.TeamAPlayerIDs) == 0 || len(req.TeamBPlayerIDs) == 0 {
+		return nil, fmt.Errorf("both teams must include at least one player")
+	}
+
+	teamA, err := uc.teams.FindByID(ctx, req.TeamAID)
+	if err != nil {
+		return nil, fmt.Errorf("load team A: %w", err)
+	}
+	uc.enrichTeamCap(teamA)
+
+	teamB, err := uc.teams.FindByID(ctx, req.TeamBID)
+	if err != nil {
+		return nil, fmt.Errorf("load team B: %w", err)
+	}
+	uc.enrichTeamCap(teamB)
+
+	playersA, err := uc.players.FindByIDs(ctx, req.TeamAPlayerIDs)
+	if err != nil || len(playersA) == 0 {
+		return nil, fmt.Errorf("load team A players: %w", err)
+	}
+	playersB, err := uc.players.FindByIDs(ctx, req.TeamBPlayerIDs)
+	if err != nil || len(playersB) == 0 {
+		return nil, fmt.Errorf("load team B players: %w", err)
+	}
+
+	// Deterministic salary cap & 125% matching math
+	salaryCheck := uc.capSvc.EvaluateTrade(*teamA, playersA, *teamB, playersB)
+
+	// Load remaining rosters (for realistic filler suggestions if salary or value is unbalanced)
+	rosterA, _ := uc.players.ListByTeamID(ctx, teamA.ID)
+	rosterB, _ := uc.players.ListByTeamID(ctx, teamB.ID)
+
+	// Determine headline tier for historical trade comps
+	headlineTier := highestTier(append(append([]entity.Player{}, playersA...), playersB...))
+	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(headlineTier), 6)
+
+	prompt := fmt.Sprintf(`MODE 2 — HEAD-TO-HEAD TRADE EVALUATOR
+Team A: %s (%s, direction=%s, current_payroll=$%.2fM, post_trade_payroll=$%.2fM, cap_status=%s)
+Team A Sends Players:
+%s
+Team A Sends Picks: %s
+
+Team B: %s (%s, direction=%s, current_payroll=$%.2fM, post_trade_payroll=$%.2fM, cap_status=%s)
+Team B Sends Players:
+%s
+Team B Sends Picks: %s
+
+Deterministic Salary Matching Report:
+- Overall Cap Legal: %v
+- %s Filler Needed: $%.2fM
+- %s Filler Needed: $%.2fM
+- Warnings: %s
+
+Team A Bench/Other Roster (if %s needs to add filler):
+%s
+
+Team B Bench/Other Roster (if %s needs to add filler):
+%s
+
+Historical Benchmark NBA Trades:
+%s
+
+Task:
+Evaluate whether this trade is equal in value based on contracts, current market value, age/potential, and historical comps.
+- fairness_score: 0 = heavily favors %s, 50 = dead equal, 100 = heavily favors %s.
+- verdict: "equal" (score 44-56), "favors_team_a" (score > 56), or "favors_team_b" (score < 44).
+- If unequal OR if salary filler is needed, specify exactly which team must add value, recommend specific filler player(s) from that team's roster and/or exact 1st-round or 2nd-round draft picks.
+
+Return JSON with this exact schema:
+{
+  "fairness_score": 50,
+  "verdict": "equal",
+  "summary": "2-3 sentence executive GM verdict referencing contracts, age/potential, and comparable past trades.",
+  "balancing": {
+    "team_that_needs_to_add": "none or %s or %s",
+    "recommended_picks": ["e.g. 1 Unprotected 1st Round Pick"],
+    "recommended_fillers": ["Player Name if needed"],
+    "explanation": "Clear explanation of why these picks/fillers balance the trade."
+  },
+  "player_breakdowns": [
+    {
+      "player_name": "Player Name",
+      "team_abbr": "Team Abbr",
+      "contract_grade": "A / B+ / C / D",
+      "value_summary": "1-2 sentences on contract efficiency, market value, and upside."
+    }
+  ]
+}`,
+		teamA.Name, teamA.Abbreviation, teamA.TeamDirection, millions(teamA.TotalPayrollUSD), millions(salaryCheck.TeamA.PostTradePayrollUSD), salaryCheck.TeamA.PostTradeCapStatus,
+		formatRosterLines(playersA, 10), formatPicks(req.TeamAPicks),
+		teamB.Name, teamB.Abbreviation, teamB.TeamDirection, millions(teamB.TotalPayrollUSD), millions(salaryCheck.TeamB.PostTradePayrollUSD), salaryCheck.TeamB.PostTradeCapStatus,
+		formatRosterLines(playersB, 10), formatPicks(req.TeamBPicks),
+		salaryCheck.OverallCapLegal,
+		teamA.Abbreviation, millions(salaryCheck.TeamA.FillerNeededUSD),
+		teamB.Abbreviation, millions(salaryCheck.TeamB.FillerNeededUSD),
+		strings.Join(salaryCheck.SummaryWarnings, " | "),
+		teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 8),
+		teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 8),
+		formatHistoricalLines(comps),
+		teamB.Abbreviation, teamA.Abbreviation,
+		teamA.Abbreviation, teamB.Abbreviation,
+	)
+
+	var aiOut struct {
+		FairnessScore    int                        `json:"fairness_score"`
+		Verdict          string                     `json:"verdict"`
+		Summary          string                     `json:"summary"`
+		Balancing        dto.BalancingAdjustment    `json:"balancing"`
+		PlayerBreakdowns []dto.PlayerValueBreakdown `json:"player_breakdowns"`
+	}
+	if err := uc.callLLMJSON(ctx, prompt, &aiOut); err != nil {
+		return nil, err
+	}
+
+	return &dto.EvaluateTradeResponse{
+		TeamA:            *teamA,
+		TeamB:            *teamB,
+		TeamAPlayers:     playersA,
+		TeamBPlayers:     playersB,
+		SalaryCheck:      salaryCheck,
+		FairnessScore:    aiOut.FairnessScore,
+		Verdict:          aiOut.Verdict,
+		Summary:          aiOut.Summary,
+		Balancing:        aiOut.Balancing,
+		PlayerBreakdowns: aiOut.PlayerBreakdowns,
+		HistoricalComps:  comps,
+	}, nil
+}
+
+func (uc *UseCase) callLLMJSON(ctx context.Context, userPrompt string, dest any) error {
+	resp, err := uc.llm.Chat(ctx, port.ChatRequest{
+		Model: uc.defaultModel,
+		Messages: []port.ChatMessage{
+			{Role: "system", Content: gmSystemPrompt},
+			{Role: "user", Content: userPrompt},
+		},
+		Temperature: 0.4,
+		ResponseFormat: &port.ResponseFormat{
+			Type: "json_object",
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("llm chat failed: %w", err)
+	}
+
+	raw := stripMarkdownFences(resp.Choices[0].Message.Content)
+	if err := json.Unmarshal([]byte(raw), dest); err != nil {
+		return fmt.Errorf("parse llm json response: %w", err)
+	}
+	return nil
+}
+
+func (uc *UseCase) enrichTeamCap(t *entity.TeamWithPayroll) {
+	t.CapStatus = uc.capSvc.ClassifyPayroll(t.TotalPayrollUSD)
+	t.CapWarnings = uc.capSvc.TeamCapWarnings(t.Abbreviation, t.TotalPayrollUSD)
+}
+
+func stripMarkdownFences(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "```") {
+		if idx := strings.Index(s, "\n"); idx != -1 {
+			s = s[idx+1:]
+		}
+		s = strings.TrimSuffix(s, "```")
+	}
+	return strings.TrimSpace(s)
+}
+
+func formatPlayerLine(p entity.Player) string {
+	return fmt.Sprintf(
+		"%s (%s, age %d) — $%.2fM (%dyr left) | %.1f PPG / %.1f RPG / %.1f APG | value=%d/100 (%s)",
+		p.Name, p.Position, p.Age, millions(p.SalaryUSD), p.ContractYearsLeft,
+		p.PPG, p.RPG, p.APG, p.MarketValue, p.PotentialTier,
+	)
+}
+
+func formatRosterLines(players []entity.Player, limit int) string {
+	var sb strings.Builder
+	for i, p := range players {
+		if i >= limit {
+			break
+		}
+		sb.WriteString("- ")
+		sb.WriteString(formatPlayerLine(p))
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func formatHistoricalLines(comps []entity.HistoricalTrade) string {
+	if len(comps) == 0 {
+		return "- None\n"
+	}
+	var sb strings.Builder
+	for _, c := range comps {
+		sb.WriteString(fmt.Sprintf("- [%s | %s] %s: %s (Lesson: %s)\n", c.Season, c.Tier, c.Title, c.Summary, c.ValuationLesson))
+	}
+	return sb.String()
+}
+
+func formatPicks(picks []entity.DraftPick) string {
+	if len(picks) == 0 {
+		return "None"
+	}
+	parts := make([]string, 0, len(picks))
+	for _, p := range picks {
+		count := p.Count
+		if count <= 0 {
+			count = 1
+		}
+		prot := p.Protection
+		if prot == "" {
+			prot = "unprotected"
+		}
+		roundStr := "1st"
+		if p.Round == 2 {
+			roundStr = "2nd"
+		}
+		parts = append(parts, fmt.Sprintf("%dx %s %s-round pick", count, prot, roundStr))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func tiersForPlayer(tier string) []string {
+	switch tier {
+	case "superstar":
+		return []string{"superstar", "all_star"}
+	case "all_star":
+		return []string{"all_star", "superstar", "starter"}
+	case "high_upside", "starter":
+		return []string{"starter", "all_star", "role_player"}
+	default:
+		return []string{"role_player", "salary_dump", "starter"}
+	}
+}
+
+func highestTier(players []entity.Player) string {
+	rank := map[string]int{
+		"superstar":   5,
+		"all_star":    4,
+		"high_upside": 3,
+		"starter":     3,
+		"role_player": 2,
+		"veteran":     1,
+	}
+	best := "starter"
+	bestRank := 0
+	for _, p := range players {
+		if r := rank[p.PotentialTier]; r > bestRank {
+			bestRank = r
+			best = p.PotentialTier
+		}
+	}
+	return best
+}
+
+func indexPlayersByName(players []entity.Player) map[string]entity.Player {
+	m := make(map[string]entity.Player, len(players))
+	for _, p := range players {
+		m[strings.ToLower(strings.TrimSpace(p.Name))] = p
+	}
+	return m
+}
+
+func excludeIDs(players []entity.Player, exclude []string) []entity.Player {
+	ex := make(map[string]bool, len(exclude))
+	for _, id := range exclude {
+		ex[id] = true
+	}
+	out := make([]entity.Player, 0, len(players))
+	for _, p := range players {
+		if !ex[p.ID] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func millions(usd int64) float64 {
+	return float64(usd) / 1_000_000.0
+}

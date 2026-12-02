@@ -1,0 +1,121 @@
+[
+  {
+    "season": "2024-25",
+    "title": "Luka Doncic to Lakers for Anthony Davis",
+    "tier": "superstar",
+    "summary": "Lakers acquired Luka Doncic, Maxi Kleber, and Markieff Morris; Mavericks acquired Anthony Davis, Max Christie, and 1 unprotected 1st-round pick.",
+    "valuation_lesson": "A top-5 young superstar typically commands an All-NBA star plus multiple unprotected 1st-round picks; acquiring only one 1st alongside an older star was widely viewed as below market."
+  },
+  {
+    "season": "2022-23",
+    "title": "Kevin Durant to Suns",
+    "tier": "superstar",
+    "summary": "Suns acquired Kevin Durant and T.J. Warren; Nets acquired Mikal Bridges, Cam Johnson, 4 unprotected 1st-round picks, and 1 pick swap.",
+    "valuation_lesson": "Even an aging top-10 superstar under multi-year team control commands 2 high-level starters plus 4 unprotected 1st-round picks."
+  },
+  {
+    "season": "2022-23",
+    "title": "Donovan Mitchell to Cavaliers",
+    "tier": "superstar",
+    "summary": "Cavaliers acquired Donovan Mitchell; Jazz acquired Lauri Markkanen, Collin Sexton, Ochai Agbaji, 3 unprotected 1st-round picks, and 2 pick swaps.",
+    "valuation_lesson": "A prime All-NBA guard under multi-year control costs 2-3 rotation/upside players plus 3 unprotected 1sts and 2 swaps."
+  },
+  {
+    "season": "2023-24",
+    "title": "Damian Lillard to Bucks",
+    "tier": "superstar",
+    "summary": "Bucks acquired Damian Lillard; Blazers received Jrue Holiday (flipped for 2 1sts + Brogdon + Robert Williams), Deandre Ayton, Toumani Camara, 1 unprotected 1st, and 2 swaps.",
+    "valuation_lesson": "A 33-year-old superstar on a supermax still nets ~3 1st-round picks in total value plus young rotation talent."
+  },
+  {
+    "season": "2024-25",
+    "title": "Karl-Anthony Towns to Knicks",
+    "tier": "all_star",
+    "summary": "Knicks acquired Karl-Anthony Towns; Timberwolves acquired Julius Randle, Donte DiVincenzo, and 1 protected 1st-round pick.",
+    "valuation_lesson": "An All-Star on a heavy supermax contract can be acquired for an All-Star-caliber starter, a high-value role player on a team-friendly deal, and 1 protected 1st."
+  },
+  {
+    "season": "2024-25",
+    "title": "De'Aaron Fox to Spurs",
+    "tier": "all_star",
+    "summary": "Spurs acquired De'Aaron Fox; Kings received Zach LaVine, 3 1st-round picks (some protected/swaps), and 3 2nd-round picks in a 3-team deal.",
+    "valuation_lesson": "A prime All-Star guard with 1.5 years left on his deal commands ~2-3 1st-round picks plus matching starter-level salary."
+  },
+  {
+    "season": "2024-25",
+    "title": "Jimmy Butler to Warriors",
+    "tier": "all_star",
+    "summary": "Warriors acquired Jimmy Butler; Heat received Andrew Wiggins, Kyle Anderson, and 1 top-10 protected 1st-round pick.",
+    "valuation_lesson": "An aging 35-year-old star seeking a max extension has compressed trade value: a solid starting wing plus 1 protected 1st-round pick."
+  },
+  {
+    "season": "2023-24",
+    "title": "Pascal Siakam to Pacers",
+    "tier": "all_star",
+    "summary": "Pacers acquired Pascal Siakam; Raptors acquired Bruce Brown, Jordan Nwora, Kira Lewis Jr., and 3 1st-round picks (mostly mid/late).",
+    "valuation_lesson": "An expiring All-Star forward who intends to re-sign commands ~3 mid-to-late 1st-round picks and matching expiring salary."
+  },
+  {
+    "season": "2024-25",
+    "title": "Mikal Bridges to Knicks",
+    "tier": "starter",
+    "summary": "Knicks acquired Mikal Bridges; Nets acquired Bojan Bogdanovic, 4 unprotected 1st-round picks, 1 protected 1st, 1 swap, and 1 2nd-round pick.",
+    "valuation_lesson": "An ironman two-way wing on a bargain contract drew a massive overpay (5 1sts) due to positional scarcity and contender desperation—upper bound for non-All-Star wings."
+  },
+  {
+    "season": "2023-24",
+    "title": "OG Anunoby to Knicks",
+    "tier": "starter",
+    "summary": "Knicks acquired OG Anunoby, Precious Achiuwa, and Malachi Flynn; Raptors acquired RJ Barrett, Immanuel Quickley, and a high 2nd-round pick.",
+    "valuation_lesson": "An elite 3-and-D wing on an expiring contract can be swapped directly for two young starting-caliber players without attaching 1st-round picks."
+  },
+  {
+    "season": "2024-25",
+    "title": "Dejounte Murray to Pelicans",
+    "tier": "starter",
+    "summary": "Pelicans acquired Dejounte Murray; Hawks acquired Dyson Daniels, Larry Nance Jr., E.J. Liddell, and 2 1st-round picks.",
+    "valuation_lesson": "A fringe All-Star / high-end starting guard on a fair multi-year deal is worth 1 promising young defender + 2 1st-round picks."
+  },
+  {
+    "season": "2024-25",
+    "title": "Alex Caruso for Josh Giddey",
+    "tier": "starter",
+    "summary": "Thunder acquired Alex Caruso; Bulls acquired Josh Giddey straight up with no draft picks.",
+    "valuation_lesson": "An All-Defense veteran role player on an expiring bargain deal can be swapped 1-for-1 for a young high-upside guard with flawed fit."
+  },
+  {
+    "season": "2023-24",
+    "title": "P.J. Washington to Mavericks",
+    "tier": "role_player",
+    "summary": "Mavericks acquired P.J. Washington and 2 2nd-round picks; Hornets acquired Grant Williams, Seth Curry, and 1 lightly protected 1st-round pick.",
+    "valuation_lesson": "A versatile starting-caliber 3-and-D forward on a fair contract costs 1 protected 1st-round pick plus matching rotation salary."
+  },
+  {
+    "season": "2023-24",
+    "title": "Daniel Gafford to Mavericks",
+    "tier": "role_player",
+    "summary": "Mavericks acquired Daniel Gafford; Wizards acquired Richaun Holmes and 1 late 1st-round pick.",
+    "valuation_lesson": "A starting rim-running center on a reasonable multi-year contract is worth 1 late 1st-round pick plus matching salary."
+  },
+  {
+    "season": "2024-25",
+    "title": "Dorian Finney-Smith to Lakers",
+    "tier": "role_player",
+    "summary": "Lakers acquired Dorian Finney-Smith and Shake Milton; Nets acquired D'Angelo Russell, Maxwell Lewis, and 3 2nd-round picks.",
+    "valuation_lesson": "A proven veteran 3-and-D rotation wing costs expiring matching salary plus 2-3 2nd-round picks."
+  },
+  {
+    "season": "2023-24",
+    "title": "John Collins Salary Dump to Jazz",
+    "tier": "salary_dump",
+    "summary": "Jazz acquired John Collins; Hawks received Rudy Gay and 1 2nd-round pick.",
+    "valuation_lesson": "An overpaid starter with multiple years left carries neutral-to-negative value and often moves for expiring filler plus a single 2nd-round pick."
+  },
+  {
+    "season": "2022-23",
+    "title": "Russell Westbrook Salary Dump",
+    "tier": "salary_dump",
+    "summary": "Lakers sent Russell Westbrook and 1 protected 1st-round pick to Jazz/Timberwolves in a 3-team deal for D'Angelo Russell, Malik Beasley, and Jarred Vanderbilt.",
+    "valuation_lesson": "Moving off a negative max contract to get useful rotation players back requires attaching at least 1 protected 1st-round pick."
+  }
+]

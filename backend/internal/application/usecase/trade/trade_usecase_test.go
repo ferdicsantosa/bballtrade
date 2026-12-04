@@ -85,9 +85,11 @@ func (m *mockHistoryRepo) ListByTiers(ctx context.Context, tiers []string, limit
 
 type mockLLM struct {
 	responseJSON string
+	calls        int
 }
 
 func (m *mockLLM) Chat(ctx context.Context, req port.ChatRequest) (*port.ChatResponse, error) {
+	m.calls++
 	return &port.ChatResponse{
 		Choices: []port.Choice{{Message: port.ChatMessage{Role: "assistant", Content: m.responseJSON}}},
 	}, nil
@@ -137,5 +139,19 @@ func TestEvaluateTrade_CombinesSalaryMathAndAIResponse(t *testing.T) {
 	}
 	if res.Balancing.TeamThatNeedsToAdd != "LAL" {
 		t.Errorf("expected LAL to add value, got %s", res.Balancing.TeamThatNeedsToAdd)
+	}
+
+	// Second identical call should hit in-memory result cache (0 additional LLM calls).
+	_, err = uc.EvaluateTrade(context.Background(), dto.EvaluateTradeRequest{
+		TeamAID:        1,
+		TeamAPlayerIDs: []string{"p1"},
+		TeamBID:        2,
+		TeamBPlayerIDs: []string{"p2"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error on cached call: %v", err)
+	}
+	if llm.calls != 1 {
+		t.Errorf("expected 1 LLM call due to caching, got %d", llm.calls)
 	}
 }

@@ -61,8 +61,8 @@ func main() {
 	playerRepo := postgres.NewPlayerRepository(db)
 	historyRepo := postgres.NewHistoricalTradeRepository(db)
 
-	// LLM Provider (Google Gemini via OpenAI-compatible /chat/completions)
-	llmClient := openai.NewClient(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.Timeout)
+	// LLM Provider (Google Gemini via OpenAI-compatible /chat/completions with retry & fallback)
+	llmClient := openai.NewClient(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.FallbackModel, cfg.LLM.Timeout)
 
 	// Anti-Bot Security Components
 	captchaMgr := security.NewInMemoryCaptcha(5 * time.Minute)

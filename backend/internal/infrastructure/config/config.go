@@ -86,10 +86,11 @@ type SalaryCapConfig struct {
 }
 
 type LLMConfig struct {
-	BaseURL      string
-	APIKey       string
-	DefaultModel string
-	Timeout      time.Duration
+	BaseURL       string
+	APIKey        string
+	DefaultModel  string
+	FallbackModel string
+	Timeout       time.Duration
 }
 
 type SecurityConfig struct {
@@ -140,10 +141,11 @@ func Load() *Config {
 			FirstApronUSD: getInt64("FIRST_APRON_USD", 178_132_000),
 		},
 		LLM: LLMConfig{
-			BaseURL:      getEnv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
-			APIKey:       getEnv("LLM_API_KEY", ""),
-			DefaultModel: getEnv("LLM_DEFAULT_MODEL", "gemini-3.5-flash-lite"),
-			Timeout:      getDuration("LLM_TIMEOUT", 60*time.Second),
+			BaseURL:       getEnv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
+			APIKey:        getEnv("LLM_API_KEY", ""),
+			DefaultModel:  getEnv("LLM_DEFAULT_MODEL", "gemini-3.5-flash-lite"),
+			FallbackModel: getEnv("LLM_FALLBACK_MODEL", "gemini-3.5-flash-lite"),
+			Timeout:       getDuration("LLM_TIMEOUT", 60*time.Second),
 		},
 		Security: SecurityConfig{
 			TurnstileSiteKey:   getEnv("TURNSTILE_SITE_KEY", "1x00000000000000000000AA"),

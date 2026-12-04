@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/dto"
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/port"
@@ -27,6 +30,16 @@ Evaluate NBA trades realistically using:
 6. Ground your valuations in the provided Historical NBA Trade Comps.
 7. ALWAYS respond with strictly valid JSON matching the requested schema. Do NOT wrap output in markdown code fences.`
 
+const (
+	tradeCacheTTL     = 2 * time.Hour
+	tradeCacheMaxSize = 200
+)
+
+type cachedResult struct {
+	value     any
+	expiresAt time.Time
+}
+
 type UseCase struct {
 	teams        repository.TeamRepository
 	players      repository.PlayerRepository
@@ -34,6 +47,14 @@ type UseCase struct {
 	capSvc       *service.SalaryCapService
 	llm          port.LLMProvider
 	defaultModel string
+
+	// In-memory cache for static historical benchmark trades (loaded once from Postgres).
+	historyMu    sync.RWMutex
+	historyCache []entity.HistoricalTrade
+
+	// In-memory TTL cache for AI trade results (0 Gemini tokens on repeated queries).
+	resultMu    sync.RWMutex
+	resultCache map[string]cachedResult
 }
 
 func NewUseCase(
@@ -54,6 +75,7 @@ func NewUseCase(
 		capSvc:       capSvc,
 		llm:          llm,
 		defaultModel: defaultModel,
+		resultCache:  make(map[string]cachedResult),
 	}
 }
 
@@ -64,6 +86,13 @@ func (uc *UseCase) FindByTarget(ctx context.Context, req dto.FindByTargetRequest
 	}
 	if req.MyTeamID == req.TargetTeamID {
 		return nil, fmt.Errorf("my_team_id and target_team_id must be different teams")
+	}
+
+	cacheKey := fmt.Sprintf("target:%d:%d:%s", req.MyTeamID, req.TargetTeamID, req.TargetPlayerID)
+	if cached, ok := uc.getCached(cacheKey); ok {
+		if res, ok := cached.(*dto.FindTradesResponse); ok {
+			return res, nil
+		}
 	}
 
 	myTeam, err := uc.teams.FindByID(ctx, req.MyTeamID)
@@ -90,7 +119,7 @@ func (uc *UseCase) FindByTarget(ctx context.Context, req dto.FindByTargetRequest
 	if err != nil {
 		return nil, fmt.Errorf("load my roster: %w", err)
 	}
-	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(targetPlayer.PotentialTier), 5)
+	comps := uc.getCachedComps(ctx, tiersForPlayer(targetPlayer.PotentialTier), []entity.Player{*targetPlayer}, 4)
 
 	prompt := fmt.Sprintf(`MODE 1A — TARGET-FIRST TRADE FINDER
 My Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)
@@ -130,7 +159,7 @@ Return JSON with this exact schema:
 		myTeam.Name, myTeam.Abbreviation, myTeam.TeamDirection, millions(myTeam.TotalPayrollUSD), myTeam.CapStatus,
 		targetTeam.Name, targetTeam.Abbreviation, targetTeam.TeamDirection, millions(targetTeam.TotalPayrollUSD), targetTeam.CapStatus,
 		formatPlayerLine(*targetPlayer),
-		formatRosterLines(myRoster, 14),
+		formatRosterLines(myRoster, 10),
 		formatHistoricalLines(comps),
 		myTeam.Abbreviation, targetPlayer.Name, targetTeam.Abbreviation,
 		targetPlayer.Name, millions(targetPlayer.SalaryUSD),
@@ -161,20 +190,33 @@ Return JSON with this exact schema:
 		}
 	}
 
-	return &dto.FindTradesResponse{
+	res := &dto.FindTradesResponse{
 		Mode:            "find_by_target",
 		MyTeam:          *myTeam,
 		FocusPlayer:     *targetPlayer,
 		HeadlineSummary: aiOut.HeadlineSummary,
 		Packages:        aiOut.Packages,
 		HistoricalComps: comps,
-	}, nil
+	}
+	uc.setCached(cacheKey, res)
+	return res, nil
 }
 
 // FindByOffer implements Mode 1b: user picks a player on My Team to shop (+ optional Target Team, or AI picks best partner teams).
 func (uc *UseCase) FindByOffer(ctx context.Context, req dto.FindByOfferRequest) (*dto.FindTradesResponse, error) {
 	if req.MyTeamID <= 0 || req.OfferedPlayerID == "" {
 		return nil, fmt.Errorf("my_team_id and offered_player_id are required")
+	}
+
+	targetIDVal := 0
+	if req.TargetTeamID != nil {
+		targetIDVal = *req.TargetTeamID
+	}
+	cacheKey := fmt.Sprintf("offer:%d:%s:%d", req.MyTeamID, req.OfferedPlayerID, targetIDVal)
+	if cached, ok := uc.getCached(cacheKey); ok {
+		if res, ok := cached.(*dto.FindTradesResponse); ok {
+			return res, nil
+		}
 	}
 
 	myTeam, err := uc.teams.FindByID(ctx, req.MyTeamID)
@@ -191,7 +233,7 @@ func (uc *UseCase) FindByOffer(ctx context.Context, req dto.FindByOfferRequest) 
 		return nil, fmt.Errorf("offered player %s does not belong to %s", offeredPlayer.Name, myTeam.Abbreviation)
 	}
 
-	comps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(offeredPlayer.PotentialTier), 5)
+	comps := uc.getCachedComps(ctx, tiersForPlayer(offeredPlayer.PotentialTier), []entity.Player{*offeredPlayer}, 4)
 
 	var partnerContext string
 	var targetTeam *entity.TeamWithPayroll
@@ -214,7 +256,7 @@ func (uc *UseCase) FindByOffer(ctx context.Context, req dto.FindByOfferRequest) 
 		partnerContext = fmt.Sprintf(
 			"Selected Partner Team: %s (%s, direction=%s, payroll=$%.2fM, cap_status=%s)\nPartner Roster (ONLY propose incoming players from this exact list):\n%s",
 			targetTeam.Name, targetTeam.Abbreviation, targetTeam.TeamDirection, millions(targetTeam.TotalPayrollUSD), targetTeam.CapStatus,
-			formatRosterLines(targetRoster, 14),
+			formatRosterLines(targetRoster, 10),
 		)
 	} else {
 		// AI Suggest Best Fits across the league: pass compact summary of teams & top salary-matching trade pieces
@@ -299,14 +341,16 @@ Return JSON with this exact schema:
 		}
 	}
 
-	return &dto.FindTradesResponse{
+	res := &dto.FindTradesResponse{
 		Mode:            "find_by_offer",
 		MyTeam:          *myTeam,
 		FocusPlayer:     *offeredPlayer,
 		HeadlineSummary: aiOut.HeadlineSummary,
 		Packages:        aiOut.Packages,
 		HistoricalComps: comps,
-	}, nil
+	}
+	uc.setCached(cacheKey, res)
+	return res, nil
 }
 
 // EvaluateTrade implements Mode 2: Head-to-Head Trade Evaluator with deterministic cap math + AI balancing.
@@ -316,6 +360,13 @@ func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeReque
 	}
 	if len(req.TeamAPlayerIDs) == 0 || len(req.TeamBPlayerIDs) == 0 {
 		return nil, fmt.Errorf("both teams must include at least one player")
+	}
+
+	cacheKey := buildEvaluateCacheKey(req)
+	if cached, ok := uc.getCached(cacheKey); ok {
+		if res, ok := cached.(*dto.EvaluateTradeResponse); ok {
+			return res, nil
+		}
 	}
 
 	teamA, err := uc.teams.FindByID(ctx, req.TeamAID)
@@ -346,12 +397,10 @@ func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeReque
 	rosterA, _ := uc.players.ListByTeamID(ctx, teamA.ID)
 	rosterB, _ := uc.players.ListByTeamID(ctx, teamB.ID)
 
-	// Determine headline tier for historical trade comps, excluding comps mentioning the exact traded players
-	// so the LLM never confuses a past real-life trade with the current hypothetical trade direction.
+	// Determine headline tier for historical trade comps (served from in-memory cache, excluding conflicting player names).
 	allTraded := append(append([]entity.Player{}, playersA...), playersB...)
 	headlineTier := highestTier(allTraded)
-	rawComps, _ := uc.history.ListByTiers(ctx, tiersForPlayer(headlineTier), 10)
-	comps := filterConflictingComps(rawComps, allTraded, 5)
+	comps := uc.getCachedComps(ctx, tiersForPlayer(headlineTier), allTraded, 4)
 
 	valA := sumMarketValue(playersA)
 	valB := sumMarketValue(playersB)
@@ -429,8 +478,8 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
 		teamB.Abbreviation, millions(teamB.TotalPayrollUSD), millions(salaryCheck.TeamB.PostTradePayrollUSD), salaryCheck.TeamB.PostTradeCapStatus, millions(salaryCheck.TeamB.FillerNeededUSD),
 		salaryCheck.OverallCapLegal,
 		strings.Join(salaryCheck.SummaryWarnings, " | "),
-		teamA.Abbreviation, teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 8),
-		teamB.Abbreviation, teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 8),
+		teamA.Abbreviation, teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 6),
+		teamB.Abbreviation, teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 6),
 		formatHistoricalLines(comps),
 		teamB.Abbreviation, teamB.Abbreviation, teamB.Abbreviation,
 		teamA.Abbreviation, teamA.Abbreviation, teamA.Abbreviation,
@@ -453,7 +502,7 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
 	score := clampScore(aiOut.FairnessScore)
 	verdict := verdictFromScore(score)
 
-	return &dto.EvaluateTradeResponse{
+	res := &dto.EvaluateTradeResponse{
 		TeamA:            *teamA,
 		TeamB:            *teamB,
 		TeamAPlayers:     playersA,
@@ -465,7 +514,84 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
 		Balancing:        aiOut.Balancing,
 		PlayerBreakdowns: aiOut.PlayerBreakdowns,
 		HistoricalComps:  comps,
-	}, nil
+	}
+	uc.setCached(cacheKey, res)
+	return res, nil
+}
+
+// getCachedComps loads historical_trades once into memory and filters by tier + non-conflicting player names.
+func (uc *UseCase) getCachedComps(ctx context.Context, tiers []string, traded []entity.Player, limit int) []entity.HistoricalTrade {
+	uc.historyMu.RLock()
+	all := uc.historyCache
+	uc.historyMu.RUnlock()
+
+	if len(all) == 0 {
+		loaded, err := uc.history.ListAll(ctx)
+		if err == nil && len(loaded) > 0 {
+			uc.historyMu.Lock()
+			uc.historyCache = loaded
+			uc.historyMu.Unlock()
+			all = loaded
+		}
+	}
+
+	tierSet := make(map[string]bool, len(tiers))
+	for _, t := range tiers {
+		tierSet[t] = true
+	}
+
+	var matched []entity.HistoricalTrade
+	for _, c := range all {
+		if len(tierSet) == 0 || tierSet[c.Tier] {
+			matched = append(matched, c)
+		}
+	}
+	return filterConflictingComps(matched, traded, limit)
+}
+
+func (uc *UseCase) getCached(key string) (any, bool) {
+	uc.resultMu.RLock()
+	entry, ok := uc.resultCache[key]
+	uc.resultMu.RUnlock()
+	if !ok || time.Now().After(entry.expiresAt) {
+		return nil, false
+	}
+	return entry.value, true
+}
+
+func (uc *UseCase) setCached(key string, val any) {
+	uc.resultMu.Lock()
+	defer uc.resultMu.Unlock()
+	if len(uc.resultCache) >= tradeCacheMaxSize {
+		now := time.Now()
+		for k, v := range uc.resultCache {
+			if now.After(v.expiresAt) {
+				delete(uc.resultCache, k)
+			}
+		}
+		if len(uc.resultCache) >= tradeCacheMaxSize {
+			// Evict an arbitrary entry to stay bounded in memory
+			for k := range uc.resultCache {
+				delete(uc.resultCache, k)
+				break
+			}
+		}
+	}
+	uc.resultCache[key] = cachedResult{
+		value:     val,
+		expiresAt: time.Now().Add(tradeCacheTTL),
+	}
+}
+
+func buildEvaluateCacheKey(req dto.EvaluateTradeRequest) string {
+	aIDs := append([]string(nil), req.TeamAPlayerIDs...)
+	bIDs := append([]string(nil), req.TeamBPlayerIDs...)
+	sort.Strings(aIDs)
+	sort.Strings(bIDs)
+	return fmt.Sprintf("eval:%d:[%s]:%s|%d:[%s]:%s",
+		req.TeamAID, strings.Join(aIDs, ","), formatPicks(req.TeamAPicks),
+		req.TeamBID, strings.Join(bIDs, ","), formatPicks(req.TeamBPicks),
+	)
 }
 
 func (uc *UseCase) callLLMJSON(ctx context.Context, userPrompt string, dest any) error {

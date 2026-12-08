@@ -1,14 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  Clock,
   Loader2,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
-  Target,
-  Tag,
+  X,
 } from "lucide-react";
 import { api, APIError, formatMoney } from "@/lib/api";
 import type {
@@ -19,6 +18,7 @@ import type {
   Player,
   TeamWithPayroll,
 } from "@/lib/types";
+import { CourtBanner, TeamCrest } from "@/components/CourtBanner";
 import { RosterPicker } from "@/components/RosterPicker";
 import { SalaryCapBar } from "@/components/SalaryCapBar";
 import {
@@ -38,9 +38,9 @@ export default function HomePage() {
   });
   const [loadingTeams, setLoadingTeams] = useState(true);
 
-  const [mode, setMode] = useState<TradeMode>("target");
+  const [mode, setMode] = useState<TradeMode>("evaluate");
   const [myTeamId, setMyTeamId] = useState<number>(0);
-  const [partnerTeamId, setPartnerTeamId] = useState<number>(0); // 0 = AI Suggest Best Fits in Mode 1b
+  const [partnerTeamId, setPartnerTeamId] = useState<number>(0);
 
   const [myRoster, setMyRoster] = useState<Player[]>([]);
   const [partnerRoster, setPartnerRoster] = useState<Player[]>([]);
@@ -56,22 +56,47 @@ export default function HomePage() {
   const [teamASeconds, setTeamASeconds] = useState(0);
   const [teamBFirsts, setTeamBFirsts] = useState(0);
   const [teamBSeconds, setTeamBSeconds] = useState(0);
+  const [teamAGoal, setTeamAGoal] = useState("");
+  const [teamBGoal, setTeamBGoal] = useState("");
 
   // Security Gate
   const [verified, setVerified] = useState(false);
   const [isVIP, setIsVIP] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
 
-  // AI Results
+  // AI Results & Request Control
   const [submitting, setSubmitting] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [discoveryResult, setDiscoveryResult] =
     useState<FindTradesResponse | null>(null);
   const [evalResult, setEvalResult] = useState<EvaluateTradeResponse | null>(
     null
   );
+  const abortRef = useRef<AbortController | null>(null);
 
-  // Initial load: teams + security status
+  // Track elapsed seconds while waiting on AI evaluation
+  useEffect(() => {
+    if (!submitting) {
+      setElapsedSec(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [submitting]);
+
+  const cancelRequest = useCallback(() => {
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+    setSubmitting(false);
+    setError("Trade request cancelled.");
+  }, []);
+
   useEffect(() => {
     (async () => {
       try {
@@ -98,7 +123,7 @@ export default function HomePage() {
         setError(
           err instanceof Error
             ? err.message
-            : "Failed to connect to bballtrade API. Is the Go backend running on port 8080?"
+            : "Could not reach the bballtrade API. Start the backend server on port 8080 and reload."
         );
       } finally {
         setLoadingTeams(false);
@@ -106,7 +131,6 @@ export default function HomePage() {
     })();
   }, []);
 
-  // Load My Team roster
   useEffect(() => {
     if (!myTeamId) return;
     setLoadingMyRoster(true);
@@ -119,7 +143,6 @@ export default function HomePage() {
       .finally(() => setLoadingMyRoster(false));
   }, [myTeamId]);
 
-  // Load Partner Team roster
   useEffect(() => {
     if (!partnerTeamId) {
       setPartnerRoster([]);
@@ -146,7 +169,6 @@ export default function HomePage() {
     [teams, partnerTeamId]
   );
 
-  // Instant client-side salary preview for Mode 2
   const teamAOutSalary = useMemo(
     () =>
       myRoster
@@ -168,6 +190,13 @@ export default function HomePage() {
       return;
     }
 
+    // Abort any previous in-flight request before starting a new one
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
     setSubmitting(true);
     setError(null);
     setDiscoveryResult(null);
@@ -176,23 +205,31 @@ export default function HomePage() {
     try {
       if (mode === "target") {
         if (!myTeamId || !partnerTeamId || !targetPlayerId) {
-          throw new Error("Select a Target Team and Target Player first.");
+          throw new Error(
+            "Choose a target team and select one player before searching."
+          );
         }
-        const res = await api.findByTarget({
-          my_team_id: myTeamId,
-          target_team_id: partnerTeamId,
-          target_player_id: targetPlayerId,
-        });
+        const res = await api.findByTarget(
+          {
+            my_team_id: myTeamId,
+            target_team_id: partnerTeamId,
+            target_player_id: targetPlayerId,
+          },
+          controller.signal
+        );
         setDiscoveryResult(res);
       } else if (mode === "offer") {
         if (!myTeamId || !offeredPlayerId) {
-          throw new Error("Select a player from your team to shop.");
+          throw new Error("Select a player from your roster to shop.");
         }
-        const res = await api.findByOffer({
-          my_team_id: myTeamId,
-          offered_player_id: offeredPlayerId,
-          target_team_id: partnerTeamId > 0 ? partnerTeamId : undefined,
-        });
+        const res = await api.findByOffer(
+          {
+            my_team_id: myTeamId,
+            offered_player_id: offeredPlayerId,
+            target_team_id: partnerTeamId > 0 ? partnerTeamId : undefined,
+          },
+          controller.signal
+        );
         setDiscoveryResult(res);
       } else {
         if (
@@ -202,7 +239,7 @@ export default function HomePage() {
           teamBSelectedIds.length === 0
         ) {
           throw new Error(
-            "Select at least one player from both teams to evaluate."
+            "Select at least one player on both rosters to evaluate the trade."
           );
         }
         const buildPicks = (firsts: number, seconds: number): DraftPick[] => {
@@ -212,23 +249,38 @@ export default function HomePage() {
           if (seconds > 0) out.push({ round: 2, count: seconds });
           return out;
         };
-        const res = await api.evaluateTrade({
-          team_a_id: myTeamId,
-          team_a_player_ids: teamASelectedIds,
-          team_a_picks: buildPicks(teamAFirsts, teamASeconds),
-          team_b_id: partnerTeamId,
-          team_b_player_ids: teamBSelectedIds,
-          team_b_picks: buildPicks(teamBFirsts, teamBSeconds),
-        });
+        const res = await api.evaluateTrade(
+          {
+            team_a_id: myTeamId,
+            team_a_player_ids: teamASelectedIds,
+            team_a_picks: buildPicks(teamAFirsts, teamASeconds),
+            team_a_goal: teamAGoal || undefined,
+            team_b_id: partnerTeamId,
+            team_b_player_ids: teamBSelectedIds,
+            team_b_picks: buildPicks(teamBFirsts, teamBSeconds),
+            team_b_goal: teamBGoal || undefined,
+          },
+          controller.signal
+        );
         setEvalResult(res);
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
       if (err instanceof APIError && err.status === 403) {
         setVerified(false);
         setGateOpen(true);
       }
-      setError(err instanceof Error ? err.message : "Something went wrong");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Trade request failed. Try again in a moment."
+      );
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
       setSubmitting(false);
     }
   }, [
@@ -244,6 +296,8 @@ export default function HomePage() {
     teamASeconds,
     teamBFirsts,
     teamBSeconds,
+    teamAGoal,
+    teamBGoal,
   ]);
 
   const otherTeams = useMemo(
@@ -251,44 +305,43 @@ export default function HomePage() {
     [teams, myTeamId]
   );
 
-  return (
-    <div className="min-h-screen bg-court-950 text-slate-100">
-      {/* Subtle Top Radial Glow */}
-      <div
-        className="pointer-events-none fixed inset-x-0 top-0 h-72 opacity-20 blur-3xl transition-colors duration-700"
-        style={{
-          background: `radial-gradient(ellipse at top, ${
-            myTeam?.primary_color || "#38BDF8"
-          }, transparent 70%)`,
-        }}
-      />
+  const primaryActionLabel =
+    mode === "target"
+      ? "Find trade packages"
+      : mode === "offer"
+      ? "Find return offers"
+      : "Evaluate trade";
 
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-court-950/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-sky-500 to-indigo-600 font-black text-white shadow-lg shadow-sky-500/20">
-              BB
-            </div>
-            <div>
-              <h1 className="text-base font-extrabold tracking-tight text-white">
-                bballtrade
-              </h1>
-              <p className="text-[11px] text-slate-400">
-                AI NBA Trade Simulator · Gemini + Cap Engine
-              </p>
-            </div>
+  return (
+    <div className="flex min-h-screen flex-col bg-court text-arena">
+      <a
+        href="#trade-desk"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:bg-nba-blue focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white"
+      >
+        Skip to trade desk
+      </a>
+      {/* NBA Broadcast Header Bar with Iconic League Tricolor Strip */}
+      <header className="sticky top-0 z-30 bg-arena text-white">
+        <div className="flex h-1 w-full">
+          <div className="w-1/2 bg-nba-blue" />
+          <div className="w-1/2 bg-nba-red" />
+        </div>
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-baseline gap-3">
+            <span className="font-display text-2xl font-bold tracking-wide text-white">
+              bballtrade
+            </span>
+            <span className="hidden text-xs text-white/75 sm:inline">
+              NBA Front Office Trade Desk
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {/* Global My Team Selector */}
-            <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-court-900 px-3 py-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                My Team
-              </span>
+            <label className="flex items-center gap-2 border border-white/20 bg-white/10 px-3 py-1.5 text-xs text-white">
+              <span className="font-medium text-white/75">Your team</span>
               {myTeam && (
                 <span
-                  className="h-2.5 w-2.5 rounded-full"
+                  className="inline-block h-2.5 w-2.5 ring-1 ring-white/40"
                   style={{ backgroundColor: myTeam.primary_color }}
                 />
               )}
@@ -303,39 +356,38 @@ export default function HomePage() {
                   }
                 }}
                 disabled={loadingTeams}
-                className="bg-transparent text-xs font-bold text-white focus:outline-none"
+                className="bg-transparent font-bold text-white focus:outline-none"
               >
                 {teams.map((t) => (
                   <option
                     key={t.id}
                     value={t.id}
-                    className="bg-slate-900 text-white"
+                    className="bg-arena text-white"
                   >
-                    {t.abbreviation} — {t.name}
+                    {t.abbreviation} ({t.name})
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
 
-            {/* Human Verification Pill */}
             <button
               type="button"
               onClick={() => setGateOpen(true)}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-[background-color,transform] duration-150 active:translate-y-px ${
                 verified
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                  ? "bg-nba-green text-white"
+                  : "bg-nba-red text-white hover:bg-nba-blue"
               }`}
             >
               {verified ? (
                 <>
-                  <ShieldCheck className="h-4 w-4" />
-                  {isVIP ? "VIP Pass Active" : "Verified Human"}
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {isVIP ? "VIP pass active" : "Verified"}
                 </>
               ) : (
                 <>
-                  <ShieldAlert className="h-4 w-4" />
-                  Verify to Use AI
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Verify access
                 </>
               )}
             </button>
@@ -343,67 +395,57 @@ export default function HomePage() {
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
-        {/* Mode Switcher Tabs */}
-        <div className="grid gap-2 rounded-2xl border border-slate-800 bg-court-900/80 p-1.5 sm:grid-cols-3">
-          {[
-            {
-              id: "target" as TradeMode,
-              icon: Target,
-              title: "Target a Player",
-              desc: "Pick a star you want → AI builds offers from your roster",
-            },
-            {
-              id: "offer" as TradeMode,
-              icon: Tag,
-              title: "Shop My Player",
-              desc: "Offer your player → AI finds best partner teams & returns",
-            },
-            {
-              id: "evaluate" as TradeMode,
-              icon: ArrowLeftRight,
-              title: "Trade Machine",
-              desc: "Compare 2 teams' packages + draft picks + salary cap math",
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
+      <main
+        id="trade-desk"
+        className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6"
+      >
+        {/* NBA Half-Court Blueprint Hero Banner */}
+        <CourtBanner myTeam={myTeam} teamCount={teams.length || 30} />
+
+        {/* Horizontal Mode Navigation */}
+        <nav
+          aria-label="Trade desk modes"
+          className="flex border-b border-slate-200"
+        >
+          {(
+            [
+              { id: "evaluate", label: "Trade machine" },
+              { id: "target", label: "Target a player" },
+              { id: "offer", label: "Shop my player" },
+            ] as { id: TradeMode; label: string }[]
+          ).map((tab) => {
             const active = mode === tab.id;
             return (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => {
+                  if (submitting) cancelRequest();
                   setMode(tab.id);
                   setError(null);
                   setDiscoveryResult(null);
                   setEvalResult(null);
-                  if (tab.id !== "offer" && partnerTeamId === 0 && otherTeams[0]) {
+                  if (
+                    tab.id !== "offer" &&
+                    partnerTeamId === 0 &&
+                    otherTeams[0]
+                  ) {
                     setPartnerTeamId(otherTeams[0].id);
                   }
                 }}
-                className={`flex items-start gap-3 rounded-xl p-3 text-left transition ${
+                className={`border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
                   active
-                    ? "bg-gradient-to-br from-sky-500/20 to-indigo-500/15 text-white ring-1 ring-sky-500/40"
-                    : "text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
+                    ? "border-nba-red text-nba-blue"
+                    : "border-transparent text-slate-500 hover:text-arena"
                 }`}
               >
-                <Icon
-                  className={`mt-0.5 h-5 w-5 shrink-0 ${
-                    active ? "text-sky-400" : "text-slate-500"
-                  }`}
-                />
-                <div>
-                  <div className="text-sm font-bold">{tab.title}</div>
-                  <div className="text-[11px] leading-snug text-slate-400">
-                    {tab.desc}
-                  </div>
-                </div>
+                {tab.label}
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        {/* My Team Cap Bar */}
+        {/* Active Team Payroll Strip (Modes 1a & 1b) */}
         {myTeam && mode !== "evaluate" && (
           <SalaryCapBar
             teamAbbr={myTeam.abbreviation}
@@ -414,26 +456,22 @@ export default function HomePage() {
           />
         )}
 
-        {/* MODE 1A: TARGET-FIRST */}
+        {/* MODE 1A: TARGET A PLAYER */}
         {mode === "target" && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-court-900 p-4">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Step 1 · Select Target Team
-                </div>
-                <p className="text-xs text-slate-500">
-                  Choose the franchise that currently owns the player you want.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 bg-white px-4 py-3">
+              <p className="text-sm text-slate-700">
+                Choose the franchise holding the player you want to acquire.
+              </p>
               <select
                 value={partnerTeamId}
                 onChange={(e) => setPartnerTeamId(Number(e.target.value))}
-                className="rounded-xl border border-slate-700 bg-court-950 px-3.5 py-2 text-sm font-semibold text-white focus:border-sky-500 focus:outline-none"
+                aria-label="Target team"
+                className="border border-slate-300 bg-court px-3 py-2 text-sm font-semibold text-arena focus:border-nba-blue focus:outline-none"
               >
                 {otherTeams.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.abbreviation} — {t.name} (
+                    {t.abbreviation} ({t.name},{" "}
                     {formatMoney(t.total_payroll_usd)})
                   </option>
                 ))}
@@ -441,9 +479,12 @@ export default function HomePage() {
             </div>
 
             <RosterPicker
-              title={`Step 2 · Pick Target Player from ${
-                partnerTeam?.name || "Target Team"
-              }`}
+              title={
+                partnerTeam
+                  ? `${partnerTeam.name} roster`
+                  : "Target team roster"
+              }
+              subtitle="Pick the player you want. We will build three return packages from your roster."
               players={partnerRoster}
               selectedIds={targetPlayerId ? [targetPlayerId] : []}
               loading={loadingPartnerRoster}
@@ -455,37 +496,32 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* MODE 1B: OFFER-FIRST */}
+        {/* MODE 1B: SHOP MY PLAYER */}
         {mode === "offer" && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-court-900 p-4">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Partner Team Preference
-                </div>
-                <p className="text-xs text-slate-500">
-                  Let Gemini pick the 3 best-fit teams across the NBA, or lock
-                  in one specific partner.
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 bg-white px-4 py-3">
+              <p className="text-sm text-slate-700">
+                Search across the entire league for best-fit partners or lock in
+                one team.
+              </p>
               <select
                 value={partnerTeamId}
                 onChange={(e) => setPartnerTeamId(Number(e.target.value))}
-                className="rounded-xl border border-slate-700 bg-court-950 px-3.5 py-2 text-sm font-semibold text-white focus:border-sky-500 focus:outline-none"
+                aria-label="Partner team preference"
+                className="border border-slate-300 bg-court px-3 py-2 text-sm font-semibold text-arena focus:border-nba-blue focus:outline-none"
               >
-                <option value={0}>
-                  ✨ AI Suggest Best Partner Teams (League-Wide)
-                </option>
+                <option value={0}>Best-fit teams across the NBA</option>
                 {otherTeams.map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.abbreviation} — {t.name}
+                    {t.abbreviation} ({t.name})
                   </option>
                 ))}
               </select>
             </div>
 
             <RosterPicker
-              title={`Pick a Player from ${myTeam?.name || "My Team"} to Shop`}
+              title={myTeam ? `${myTeam.name} roster` : "Your roster"}
+              subtitle="Pick the player you want to shop for trade returns."
               players={myRoster}
               selectedIds={offeredPlayerId ? [offeredPlayerId] : []}
               loading={loadingMyRoster}
@@ -500,201 +536,312 @@ export default function HomePage() {
         {/* MODE 2: HEAD-TO-HEAD TRADE MACHINE */}
         {mode === "evaluate" && (
           <div className="space-y-4">
-            <div className="grid gap-4 lg:grid-cols-2">
-              {/* Team A Panel */}
-              <div className="space-y-3">
-                {myTeam && (
-                  <SalaryCapBar
-                    teamAbbr={myTeam.abbreviation}
-                    teamColor={myTeam.primary_color}
-                    currentPayroll={myTeam.total_payroll_usd}
-                    postTradePayroll={
-                      myTeam.total_payroll_usd - teamAOutSalary + teamBOutSalary
-                    }
-                    thresholds={thresholds}
-                    compact
+            {/* Live Visual Trade Matchup Strip */}
+            {myTeam && partnerTeam && (teamASelectedIds.length > 0 || teamBSelectedIds.length > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-4 border border-slate-200 bg-white px-4 py-3">
+                <div className="flex items-center gap-3">
+                  <TeamCrest
+                    abbr={myTeam.abbreviation}
+                    primaryColor={myTeam.primary_color}
+                    secondaryColor={myTeam.secondary_color}
+                    size="sm"
                   />
-                )}
-                <RosterPicker
-                  title={`${myTeam?.abbreviation || "Team A"} Sends (${formatMoney(
-                    teamAOutSalary
-                  )})`}
-                  players={myRoster}
-                  selectedIds={teamASelectedIds}
-                  multiSelect
-                  loading={loadingMyRoster}
-                  accentColor={myTeam?.primary_color}
-                  onToggle={(p) =>
-                    setTeamASelectedIds((prev) =>
-                      prev.includes(p.id)
-                        ? prev.filter((id) => id !== p.id)
-                        : [...prev, p.id]
-                    )
-                  }
-                />
-                {/* Draft Pick Counters A */}
-                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-court-900 px-4 py-2.5 text-xs">
-                  <span className="font-semibold text-slate-300">
-                    {myTeam?.abbreviation} Adds Draft Picks:
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 text-slate-400">
-                      1st Rd
-                      <input
-                        type="number"
-                        min={0}
-                        max={5}
-                        value={teamAFirsts}
-                        onChange={(e) => setTeamAFirsts(Number(e.target.value))}
-                        className="w-12 rounded border border-slate-700 bg-court-950 px-2 py-1 text-center font-mono text-white"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1.5 text-slate-400">
-                      2nd Rd
-                      <input
-                        type="number"
-                        min={0}
-                        max={6}
-                        value={teamASeconds}
-                        onChange={(e) =>
-                          setTeamASeconds(Number(e.target.value))
-                        }
-                        className="w-12 rounded border border-slate-700 bg-court-950 px-2 py-1 text-center font-mono text-white"
-                      />
-                    </label>
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500">
+                      {myTeam.abbreviation} sends ({teamASelectedIds.length})
+                    </div>
+                    <div className="font-display text-lg font-bold leading-tight tabular-nums text-arena">
+                      {formatMoney(teamAOutSalary)}
+                    </div>
                   </div>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs font-semibold text-nba-blue">
+                  <ArrowLeftRight className="h-4 w-4" />
+                  <span className="tabular-nums">
+                    Delta {formatMoney(Math.abs(teamAOutSalary - teamBOutSalary))}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <div className="text-xs font-semibold text-slate-500">
+                      {partnerTeam.abbreviation} sends ({teamBSelectedIds.length})
+                    </div>
+                    <div className="font-display text-lg font-bold leading-tight tabular-nums text-arena">
+                      {formatMoney(teamBOutSalary)}
+                    </div>
+                  </div>
+                  <TeamCrest
+                    abbr={partnerTeam.abbreviation}
+                    primaryColor={partnerTeam.primary_color}
+                    secondaryColor={partnerTeam.secondary_color}
+                    size="sm"
+                  />
                 </div>
               </div>
+            )}
 
-              {/* Team B Panel */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-court-900 px-3.5 py-2">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Trade Partner (Team B)
-                  </span>
+            <div className="grid gap-5 lg:grid-cols-2">
+            {/* Team A Column */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                <span className="font-display text-base font-bold text-arena">
+                  {myTeam?.name}
+                </span>
+                <label className="flex items-center gap-1.5 text-slate-600">
+                  <span>Goal</span>
                   <select
-                    value={partnerTeamId}
-                    onChange={(e) => setPartnerTeamId(Number(e.target.value))}
-                    className="bg-transparent text-xs font-bold text-white focus:outline-none"
+                    value={teamAGoal}
+                    onChange={(e) => setTeamAGoal(e.target.value)}
+                    aria-label="Team A trade goal"
+                    className="border border-slate-300 bg-court px-2 py-1 text-xs font-semibold text-arena focus:border-nba-blue focus:outline-none"
                   >
-                    {otherTeams.map((t) => (
-                      <option
-                        key={t.id}
-                        value={t.id}
-                        className="bg-slate-900 text-white"
-                      >
-                        {t.abbreviation} — {t.name}
-                      </option>
-                    ))}
+                    <option value="">Auto ({myTeam?.team_direction || "team default"})</option>
+                    <option value="win_now">Win now</option>
+                    <option value="rebuild_picks">Rebuild & collect picks</option>
+                    <option value="clear_cap">Clear cap space</option>
                   </select>
-                </div>
+                </label>
+              </div>
 
-                {partnerTeam && (
-                  <SalaryCapBar
-                    teamAbbr={partnerTeam.abbreviation}
-                    teamColor={partnerTeam.primary_color}
-                    currentPayroll={partnerTeam.total_payroll_usd}
-                    postTradePayroll={
-                      partnerTeam.total_payroll_usd -
-                      teamBOutSalary +
-                      teamAOutSalary
-                    }
-                    thresholds={thresholds}
-                    compact
-                  />
-                )}
-
-                <RosterPicker
-                  title={`${
-                    partnerTeam?.abbreviation || "Team B"
-                  } Sends (${formatMoney(teamBOutSalary)})`}
-                  players={partnerRoster}
-                  selectedIds={teamBSelectedIds}
-                  multiSelect
-                  loading={loadingPartnerRoster}
-                  accentColor={partnerTeam?.primary_color}
-                  onToggle={(p) =>
-                    setTeamBSelectedIds((prev) =>
-                      prev.includes(p.id)
-                        ? prev.filter((id) => id !== p.id)
-                        : [...prev, p.id]
-                    )
+              {myTeam && (
+                <SalaryCapBar
+                  teamAbbr={myTeam.abbreviation}
+                  teamColor={myTeam.primary_color}
+                  currentPayroll={myTeam.total_payroll_usd}
+                  postTradePayroll={
+                    myTeam.total_payroll_usd - teamAOutSalary + teamBOutSalary
                   }
+                  thresholds={thresholds}
+                  compact
                 />
+              )}
 
-                {/* Draft Pick Counters B */}
-                <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-court-900 px-4 py-2.5 text-xs">
-                  <span className="font-semibold text-slate-300">
-                    {partnerTeam?.abbreviation} Adds Draft Picks:
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-1.5 text-slate-400">
-                      1st Rd
-                      <input
-                        type="number"
-                        min={0}
-                        max={5}
-                        value={teamBFirsts}
-                        onChange={(e) => setTeamBFirsts(Number(e.target.value))}
-                        className="w-12 rounded border border-slate-700 bg-court-950 px-2 py-1 text-center font-mono text-white"
-                      />
-                    </label>
-                    <label className="flex items-center gap-1.5 text-slate-400">
-                      2nd Rd
-                      <input
-                        type="number"
-                        min={0}
-                        max={6}
-                        value={teamBSeconds}
-                        onChange={(e) =>
-                          setTeamBSeconds(Number(e.target.value))
-                        }
-                        className="w-12 rounded border border-slate-700 bg-court-950 px-2 py-1 text-center font-mono text-white"
-                      />
-                    </label>
-                  </div>
+              <RosterPicker
+                title={`${myTeam?.abbreviation || "Team A"} outgoing`}
+                subtitle={`Outgoing salary: ${formatMoney(teamAOutSalary)}`}
+                players={myRoster}
+                selectedIds={teamASelectedIds}
+                multiSelect
+                loading={loadingMyRoster}
+                accentColor={myTeam?.primary_color}
+                onToggle={(p) =>
+                  setTeamASelectedIds((prev) =>
+                    prev.includes(p.id)
+                      ? prev.filter((id) => id !== p.id)
+                      : [...prev, p.id]
+                  )
+                }
+              />
+
+              <div className="flex items-center justify-between border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                <span className="font-semibold text-slate-700">
+                  {myTeam?.abbreviation} draft picks included
+                </span>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    1st round
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={teamAFirsts}
+                      onChange={(e) => setTeamAFirsts(Number(e.target.value))}
+                      className="w-12 border border-slate-300 bg-court px-2 py-1 text-center tabular-nums font-semibold text-arena"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    2nd round
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={teamASeconds}
+                      onChange={(e) => setTeamASeconds(Number(e.target.value))}
+                      className="w-12 border border-slate-300 bg-court px-2 py-1 text-center tabular-nums font-semibold text-arena"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            {/* Team B Column */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                <select
+                  value={partnerTeamId}
+                  onChange={(e) => setPartnerTeamId(Number(e.target.value))}
+                  aria-label="Trade partner team"
+                  className="bg-transparent font-display text-base font-bold text-arena focus:outline-none"
+                >
+                  {otherTeams.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.abbreviation} ({t.name})
+                    </option>
+                  ))}
+                </select>
+                <label className="flex items-center gap-1.5 text-slate-600">
+                  <span>Goal</span>
+                  <select
+                    value={teamBGoal}
+                    onChange={(e) => setTeamBGoal(e.target.value)}
+                    aria-label="Trade partner goal"
+                    className="border border-slate-300 bg-court px-2 py-1 text-xs font-semibold text-arena focus:border-nba-blue focus:outline-none"
+                  >
+                    <option value="">
+                      Auto ({partnerTeam?.team_direction || "team default"})
+                    </option>
+                    <option value="win_now">Win now</option>
+                    <option value="rebuild_picks">Rebuild & collect picks</option>
+                    <option value="clear_cap">Clear cap space</option>
+                  </select>
+                </label>
+              </div>
+
+              {partnerTeam && (
+                <SalaryCapBar
+                  teamAbbr={partnerTeam.abbreviation}
+                  teamColor={partnerTeam.primary_color}
+                  currentPayroll={partnerTeam.total_payroll_usd}
+                  postTradePayroll={
+                    partnerTeam.total_payroll_usd -
+                    teamBOutSalary +
+                    teamAOutSalary
+                  }
+                  thresholds={thresholds}
+                  compact
+                />
+              )}
+
+              <RosterPicker
+                title={`${partnerTeam?.abbreviation || "Team B"} outgoing`}
+                subtitle={`Outgoing salary: ${formatMoney(teamBOutSalary)}`}
+                players={partnerRoster}
+                selectedIds={teamBSelectedIds}
+                multiSelect
+                loading={loadingPartnerRoster}
+                accentColor={partnerTeam?.primary_color}
+                onToggle={(p) =>
+                  setTeamBSelectedIds((prev) =>
+                    prev.includes(p.id)
+                      ? prev.filter((id) => id !== p.id)
+                      : [...prev, p.id]
+                  )
+                }
+              />
+
+              <div className="flex items-center justify-between border border-slate-200 bg-white px-4 py-2.5 text-xs">
+                <span className="font-semibold text-slate-700">
+                  {partnerTeam?.abbreviation} draft picks included
+                </span>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    1st round
+                    <input
+                      type="number"
+                      min={0}
+                      max={5}
+                      value={teamBFirsts}
+                      onChange={(e) => setTeamBFirsts(Number(e.target.value))}
+                      className="w-12 border border-slate-300 bg-court px-2 py-1 text-center tabular-nums font-semibold text-arena"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-slate-600">
+                    2nd round
+                    <input
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={teamBSeconds}
+                      onChange={(e) => setTeamBSeconds(Number(e.target.value))}
+                      className="w-12 border border-slate-300 bg-court px-2 py-1 text-center tabular-nums font-semibold text-arena"
+                    />
+                  </label>
                 </div>
               </div>
             </div>
           </div>
+          </div>
         )}
 
-        {/* Primary Action CTA */}
-        <div className="flex flex-col items-center gap-3">
-          {error && (
-            <div className="w-full rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-center text-xs text-rose-300">
-              {error}
+        {/* Action & Live Progress Bar */}
+        <div className="space-y-3 border-t border-slate-200 pt-5">
+          <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="text-xs text-slate-600">
+              {error ? (
+                <span className="font-semibold text-nba-red">{error}</span>
+              ) : (
+                <span>
+                  Salary matching checks 125% + $250K rules automatically before
+                  AI valuation.
+                </span>
+              )}
+            </div>
+
+            <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto">
+              {submitting && (
+                <button
+                  type="button"
+                  onClick={cancelRequest}
+                  className="inline-flex items-center justify-center gap-1.5 border border-nba-red bg-white px-4 py-3 text-sm font-semibold text-nba-red transition-[background-color,transform] duration-150 hover:bg-nba-red hover:text-white active:translate-y-px"
+                >
+                  <X className="h-4 w-4" />
+                  Cancel
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={runAction}
+                disabled={submitting}
+                className="inline-flex flex-1 items-center justify-center gap-2 bg-nba-blue px-6 py-3 text-sm font-bold text-white transition-[background-color,transform] duration-150 hover:bg-nba-red active:translate-y-px disabled:opacity-60 sm:flex-none"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Evaluating ({elapsedSec}s)...
+                  </>
+                ) : (
+                  primaryActionLabel
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Live Status Notice When AI Takes Longer Than Expected */}
+          {submitting && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-nba-blue/25 bg-nba-blue/[0.04] px-4 py-2.5 text-xs text-arena">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 shrink-0 text-nba-blue" />
+                <span>
+                  {elapsedSec < 8
+                    ? "Analyzing contracts, salary cap rules, and historical NBA trade benchmarks..."
+                    : elapsedSec < 20
+                    ? "Taking longer than usual — Gemini is weighing contract years, player age, and draft-pick balance."
+                    : "High demand on Gemini servers — waiting on automatic failover model. You can keep waiting or click Cancel to retry."}
+                </span>
+              </div>
+              <span className="tabular-nums font-semibold text-nba-blue">
+                {elapsedSec}s elapsed
+              </span>
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={runAction}
-            disabled={submitting}
-            className="inline-flex w-full max-w-md items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 px-6 py-3.5 text-sm font-bold text-white shadow-xl shadow-sky-500/20 transition hover:brightness-110 disabled:opacity-50"
-          >
-            {submitting ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Consulting AI General Manager...
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />
-                {mode === "target"
-                  ? "Find Possible Trade Packages"
-                  : mode === "offer"
-                  ? "Find Realistic Return Packages"
-                  : "Evaluate Trade & Draft Pick Balance"}
-              </>
-            )}
-          </button>
         </div>
 
-        {/* AI Output Panels */}
+        {/* Output Panels */}
         {discoveryResult && <DiscoveryResults data={discoveryResult} />}
         {evalResult && <EvaluationResults data={evalResult} />}
       </main>
+
+      <footer className="mt-12 border-t border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-4 text-xs text-slate-500 sm:px-6">
+          <span className="font-semibold text-arena">bballtrade</span>
+          <span>
+            2026–27 NBA rosters and simplified 125% + $250K salary matching
+          </span>
+        </div>
+      </footer>
 
       <VerificationGate
         open={gateOpen}

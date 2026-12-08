@@ -7,6 +7,7 @@ import type { Player } from "@/lib/types";
 
 interface RosterPickerProps {
   title: string;
+  subtitle?: string;
   players: Player[];
   selectedIds: string[];
   multiSelect?: boolean;
@@ -15,22 +16,23 @@ interface RosterPickerProps {
   onToggle: (player: Player) => void;
 }
 
-const TIER_STYLES: Record<string, string> = {
-  superstar: "bg-amber-500/20 text-amber-300 border-amber-500/40",
-  all_star: "bg-purple-500/20 text-purple-300 border-purple-500/40",
-  high_upside: "bg-emerald-500/20 text-emerald-300 border-emerald-500/40",
-  starter: "bg-sky-500/20 text-sky-300 border-sky-500/40",
-  role_player: "bg-slate-700/60 text-slate-300 border-slate-600/60",
-  veteran: "bg-slate-800 text-slate-400 border-slate-700",
+const TIER_LABEL: Record<string, string> = {
+  superstar: "Superstar",
+  all_star: "All-Star",
+  high_upside: "High upside",
+  starter: "Starter",
+  role_player: "Rotation",
+  veteran: "Veteran",
 };
 
 export function RosterPicker({
   title,
+  subtitle,
   players,
   selectedIds,
   multiSelect = false,
   loading = false,
-  accentColor = "#38BDF8",
+  accentColor = "#1D428A",
   onToggle,
 }: RosterPickerProps) {
   const [query, setQuery] = useState("");
@@ -47,110 +49,160 @@ export function RosterPicker({
   }, [players, query]);
 
   return (
-    <div className="flex flex-col rounded-2xl border border-slate-800 bg-court-900/90 p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-white">{title}</h3>
-        <span className="text-xs text-slate-400">
-          {selectedIds.length > 0
-            ? `${selectedIds.length} selected`
-            : multiSelect
-            ? "Select 1+ players"
-            : "Select 1 player"}
-        </span>
+    <div className="border border-slate-200 bg-white">
+      {/* Ledger Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-muted/60 px-4 py-2.5">
+        <div>
+          <h3 className="font-display text-xl font-bold leading-none text-arena">
+            {title}
+          </h3>
+          {subtitle && (
+            <p className="mt-1 text-xs text-slate-600">{subtitle}</p>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-semibold text-nba-blue">
+            {selectedIds.length > 0
+              ? `${selectedIds.length} selected`
+              : multiSelect
+              ? "Select one or more"
+              : "Select one player"}
+          </span>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter roster"
+              aria-label={`Filter ${title}`}
+              className="w-40 border border-slate-300 bg-white py-1.5 pl-8 pr-12 text-xs text-arena placeholder:text-slate-400 focus:border-nba-blue focus:outline-none sm:w-52"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-semibold text-slate-500 hover:text-arena"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
       </div>
 
-      <div className="relative mb-3">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Filter by name, position (PG, C)..."
-          className="w-full rounded-xl border border-slate-800 bg-court-950 py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-        />
-      </div>
-
+      {/* Box-Score Roster Table */}
       {loading ? (
-        <div className="flex h-64 items-center justify-center text-xs text-slate-400">
+        <div className="flex h-60 items-center justify-center text-sm text-slate-500">
           Loading roster...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="flex h-40 items-center justify-center text-xs text-slate-500">
-          No players match your filter.
+        <div className="flex h-40 items-center justify-center text-sm text-slate-500">
+          No players match &ldquo;{query}&rdquo;. Clear the filter to see the
+          full roster.
         </div>
       ) : (
-        <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
-          {filtered.map((p) => {
-            const isSelected = selectedIds.includes(p.id);
-            const tierStyle =
-              TIER_STYLES[p.potential_tier] || TIER_STYLES.role_player;
-
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onToggle(p)}
-                style={
-                  isSelected
-                    ? { borderColor: accentColor }
-                    : undefined
-                }
-                className={`group flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition ${
-                  isSelected
-                    ? "bg-slate-800/90 shadow-md"
-                    : "border-slate-800/80 bg-court-950/60 hover:border-slate-700 hover:bg-slate-900/80"
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-semibold text-white">
-                      {p.name}
-                    </span>
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
-                      {p.position}
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      Age {p.age}
-                    </span>
-                  </div>
-
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                    <span className="font-mono text-slate-200">
-                      {p.ppg.toFixed(1)} PTS · {p.rpg.toFixed(1)} REB ·{" "}
-                      {p.apg.toFixed(1)} AST
-                    </span>
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize ${tierStyle}`}
-                    >
-                      {p.potential_tier.replace("_", " ")}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex shrink-0 items-center gap-3">
-                  <div className="text-right">
-                    <div className="font-mono text-sm font-bold text-emerald-300">
-                      {formatMoney(p.salary_usd)}
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {p.contract_years_left} yr
-                      {p.contract_years_left > 1 ? "s" : ""} left · Val{" "}
-                      {p.market_value}
-                    </div>
-                  </div>
-                  <div
-                    className={`flex h-5 w-5 items-center justify-center rounded-md border transition ${
+        <div className="max-h-[430px] overflow-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 border-b border-slate-200 bg-court text-xs font-semibold text-slate-600">
+              <tr>
+                <th className="w-9 py-2 pl-4 pr-1">
+                  <span className="sr-only">Select</span>
+                </th>
+                <th className="py-2 pr-3">Player</th>
+                <th className="py-2 px-2 text-right">Age</th>
+                <th className="hidden py-2 px-2 text-right sm:table-cell">
+                  PTS
+                </th>
+                <th className="hidden py-2 px-2 text-right sm:table-cell">
+                  REB
+                </th>
+                <th className="hidden py-2 px-2 text-right sm:table-cell">
+                  AST
+                </th>
+                <th className="py-2 px-2 text-right">Yrs</th>
+                <th className="py-2 pl-2 pr-4 text-right">Salary</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filtered.map((p) => {
+                const isSelected = selectedIds.includes(p.id);
+                return (
+                  <tr
+                    key={p.id}
+                    onClick={() => onToggle(p)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onToggle(p);
+                      }
+                    }}
+                    className={`cursor-pointer transition-colors ${
                       isSelected
-                        ? "border-sky-400 bg-sky-500 text-white"
-                        : "border-slate-700 bg-slate-900 text-transparent group-hover:border-slate-500"
+                        ? "bg-nba-blue/[0.07]"
+                        : "hover:bg-muted/50"
                     }`}
                   >
-                    <Check className="h-3.5 w-3.5" />
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+                    <td className="py-2.5 pl-4 pr-1 align-middle">
+                      <span
+                        style={
+                          isSelected
+                            ? { backgroundColor: accentColor, borderColor: accentColor }
+                            : undefined
+                        }
+                        className={`flex h-4 w-4 items-center justify-center border ${
+                          isSelected
+                            ? "text-white"
+                            : "border-slate-300 bg-white text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3 w-3" />
+                      </span>
+                    </td>
+                    <td className="py-2 pr-3">
+                      <div className="flex items-baseline gap-2">
+                        <span className="font-semibold text-arena">
+                          {p.name}
+                        </span>
+                        <span className="text-xs font-semibold text-slate-500">
+                          {p.position}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500">
+                        {TIER_LABEL[p.potential_tier] || p.potential_tier}
+                        <span className="sm:hidden">
+                          {" "}
+                          ({p.ppg.toFixed(1)} / {p.rpg.toFixed(1)} /{" "}
+                          {p.apg.toFixed(1)})
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums text-xs text-slate-600">
+                      {p.age}
+                    </td>
+                    <td className="hidden py-2 px-2 text-right tabular-nums font-semibold text-arena sm:table-cell">
+                      {p.ppg.toFixed(1)}
+                    </td>
+                    <td className="hidden py-2 px-2 text-right tabular-nums text-slate-600 sm:table-cell">
+                      {p.rpg.toFixed(1)}
+                    </td>
+                    <td className="hidden py-2 px-2 text-right tabular-nums text-slate-600 sm:table-cell">
+                      {p.apg.toFixed(1)}
+                    </td>
+                    <td className="py-2 px-2 text-right tabular-nums text-xs text-slate-600">
+                      {p.contract_years_left}
+                    </td>
+                    <td className="py-2 pl-2 pr-4 text-right tabular-nums font-bold text-arena">
+                      {formatMoney(p.salary_usd)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </div>

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,8 +15,10 @@ import (
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/port"
 )
 
+const perAttemptTimeout = 25 * time.Second
+
 // Client communicates with any OpenAI-compatible /chat/completions API (including Google Gemini /v1beta/openai).
-// Includes automatic retry with backoff on transient 503/502/504 spikes and optional fallback model routing.
+// Includes bounded per-attempt timeout, retry on transient 503/429 spikes, and fast failover to fallbackModel.
 type Client struct {
 	baseURL       string
 	apiKey        string
@@ -42,29 +45,31 @@ func (c *Client) Chat(ctx context.Context, req port.ChatRequest) (*port.ChatResp
 		return nil, fmt.Errorf("LLM_API_KEY is not configured")
 	}
 
-	resp, status, err := c.chatWithRetries(ctx, req, 2)
+	resp, status, err := c.chatWithRetries(ctx, req, 1)
 	if err == nil {
 		return resp, nil
 	}
 
-	// If primary model is experiencing temporary high demand (503/502/504/429) and a different fallback model
-	// is configured, automatically fail over to the fallback model.
-	if isTransientStatus(status) && c.fallbackModel != "" && c.fallbackModel != req.Model {
-		slog.Warn("primary LLM model unavailable, falling back", "primary", req.Model, "fallback", c.fallbackModel, "status", status)
+	isTimeout := errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "Client.Timeout")
+
+	// If primary model timed out or returned transient 503/429 and a different fallback model
+	// is configured, immediately fail over to the faster fallback model.
+	if (isTransientStatus(status) || isTimeout) && c.fallbackModel != "" && c.fallbackModel != req.Model {
+		slog.Warn("primary LLM model slow or unavailable, failing over", "primary", req.Model, "fallback", c.fallbackModel, "status", status, "error", err)
 		fallbackReq := req
 		fallbackReq.Model = c.fallbackModel
 		fbResp, fbStatus, fbErr := c.chatWithRetries(ctx, fallbackReq, 1)
 		if fbErr == nil {
 			return fbResp, nil
 		}
-		if isTransientStatus(fbStatus) {
-			return nil, fmt.Errorf("Gemini AI is temporarily experiencing high demand — please retry in a few seconds")
+		if isTransientStatus(fbStatus) || errors.Is(fbErr, context.DeadlineExceeded) {
+			return nil, fmt.Errorf("Gemini AI timed out or is experiencing high demand — please retry in a few seconds")
 		}
 		return nil, fbErr
 	}
 
-	if isTransientStatus(status) {
-		return nil, fmt.Errorf("Gemini AI is temporarily experiencing high demand — please retry in a few seconds")
+	if isTransientStatus(status) || isTimeout {
+		return nil, fmt.Errorf("Gemini AI timed out or is experiencing high demand — please retry in a few seconds")
 	}
 	return nil, err
 }
@@ -75,7 +80,7 @@ func (c *Client) chatWithRetries(ctx context.Context, req port.ChatRequest, maxR
 
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
-			backoff := time.Duration(attempt) * 1200 * time.Millisecond
+			backoff := time.Duration(attempt) * 1000 * time.Millisecond
 			select {
 			case <-ctx.Done():
 				return nil, 0, ctx.Err()
@@ -90,6 +95,7 @@ func (c *Client) chatWithRetries(ctx context.Context, req port.ChatRequest, maxR
 		lastErr = err
 		lastStatus = status
 
+		// Do not retry a 25s timeout on the same hung model; let failover handle it quickly.
 		if !isTransientStatus(status) {
 			break
 		}
@@ -98,12 +104,15 @@ func (c *Client) chatWithRetries(ctx context.Context, req port.ChatRequest, maxR
 }
 
 func (c *Client) doChatOnce(ctx context.Context, req port.ChatRequest) (*port.ChatResponse, int, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, perAttemptTimeout)
+	defer cancel()
+
 	body, err := json.Marshal(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("marshal chat request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodPost, c.baseURL+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, fmt.Errorf("create http request: %w", err)
 	}

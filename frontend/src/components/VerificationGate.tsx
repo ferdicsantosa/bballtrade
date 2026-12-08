@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { RefreshCw, ShieldCheck, X, Lock } from "lucide-react";
+import { Lock, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { api } from "@/lib/api";
 import type { CaptchaResponse } from "@/lib/types";
 
@@ -58,7 +58,9 @@ export function VerificationGate({
       setChallenge(data);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Failed to load CAPTCHA challenge"
+        err instanceof Error
+          ? err.message
+          : "Could not load security code. Refresh to try again."
       );
     } finally {
       setLoadingCaptcha(false);
@@ -71,7 +73,6 @@ export function VerificationGate({
     }
   }, [open, loadCaptcha]);
 
-  // Mount Cloudflare Turnstile widget when modal opens and sitekey is available
   useEffect(() => {
     if (!open || !challenge) return;
     const siteKey =
@@ -86,7 +87,7 @@ export function VerificationGate({
       }
       widgetIdRef.current = window.turnstile.render(turnstileRef.current, {
         sitekey: siteKey,
-        theme: "dark",
+        theme: "light",
         callback: (token: string) => setTurnstileToken(token),
         "expired-callback": () => setTurnstileToken(""),
         "error-callback": () => {
@@ -139,11 +140,11 @@ export function VerificationGate({
     const tokenToSend =
       turnstileToken || (isLocalTestKey ? "local-dev-turnstile-pass" : "");
     if (!tokenToSend) {
-      setError("Please complete the Cloudflare Turnstile check first.");
+      setError("Complete the Cloudflare Turnstile check before continuing.");
       return;
     }
     if (!captchaAnswer.trim()) {
-      setError("Please enter the 5-character security code shown above.");
+      setError("Enter the 5-character security code shown above.");
       return;
     }
 
@@ -159,7 +160,11 @@ export function VerificationGate({
       });
       onVerified(res.expires_at, res.vip);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Verification failed");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Verification failed. Enter the new code and try again."
+      );
       loadCaptcha();
     } finally {
       setSubmitting(false);
@@ -167,33 +172,32 @@ export function VerificationGate({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-2xl border border-slate-700/80 bg-court-900 p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-arena/65 p-4">
+      <div className="relative w-full max-w-md border border-slate-200 bg-white p-6 shadow-[0_20px_50px_-15px_rgba(11,21,40,0.4)]">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
-          aria-label="Close verification modal"
+          className="absolute right-4 top-4 p-1.5 text-slate-400 hover:bg-muted hover:text-arena"
+          aria-label="Close verification dialog"
         >
           <X className="h-5 w-5" />
         </button>
 
-        <div className="mb-5 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400 ring-1 ring-amber-500/30">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
+        <div className="mb-5 flex items-start gap-3">
+          <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-nba-blue" />
           <div>
-            <h2 className="text-lg font-bold text-white">
-              Human Verification Gate
+            <h2 className="font-display text-2xl font-bold leading-none text-arena">
+              Verify human access
             </h2>
-            <p className="text-xs text-slate-400">
-              Multi-layer anti-bot check to protect AI GM quota (valid 30 min)
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              Complete both checks to unlock 10 daily trade evaluations. Your
+              session stays verified for 30 minutes.
             </p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Hidden Honeypot Field */}
+          {/* Hidden Honeypot */}
           <div className="hidden" aria-hidden="true">
             <label htmlFor="website-field">Website</label>
             <input
@@ -206,26 +210,24 @@ export function VerificationGate({
             />
           </div>
 
-          {/* Layer 1: Cloudflare Turnstile */}
-          <div className="rounded-xl border border-slate-800 bg-court-950/70 p-3">
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-400">
-              <span>Step 1 · Cloudflare Turnstile</span>
+          <div className="border border-slate-200 bg-court p-3">
+            <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-600">
+              <span>Cloudflare Turnstile</span>
               {turnstileToken && (
-                <span className="text-emerald-400">Verified ✓</span>
+                <span className="font-semibold text-nba-green">Passed</span>
               )}
             </div>
             <div ref={turnstileRef} className="min-h-[65px]" />
           </div>
 
-          {/* Layer 2: Server-Side SVG CAPTCHA */}
-          <div className="rounded-xl border border-slate-800 bg-court-950/70 p-3">
-            <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-400">
-              <span>Step 2 · Security Code (CAPTCHA)</span>
+          <div className="border border-slate-200 bg-court p-3">
+            <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-600">
+              <span>Security code</span>
               <button
                 type="button"
                 onClick={loadCaptcha}
                 disabled={loadingCaptcha}
-                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300"
+                className="inline-flex items-center gap-1 font-semibold text-nba-blue hover:underline"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${
@@ -236,17 +238,17 @@ export function VerificationGate({
               </button>
             </div>
 
-            <div className="mb-3 flex items-center justify-center rounded-lg border border-slate-800 bg-slate-950 p-2">
+            <div className="mb-3 flex items-center justify-center bg-arena p-2">
               {challenge?.image_data ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={challenge.image_data}
                   alt="CAPTCHA security code"
-                  className="h-16 w-[200px] select-none rounded"
+                  className="h-16 w-[200px] select-none"
                 />
               ) : (
-                <div className="flex h-16 items-center text-xs text-slate-500">
-                  Loading challenge...
+                <div className="flex h-16 items-center text-xs text-white/70">
+                  Loading security code...
                 </div>
               )}
             </div>
@@ -255,38 +257,38 @@ export function VerificationGate({
               type="text"
               value={captchaAnswer}
               onChange={(e) => setCaptchaAnswer(e.target.value.toUpperCase())}
-              placeholder="Enter 5-character code"
+              placeholder="Enter the 5-character code"
               maxLength={8}
               autoComplete="off"
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3.5 py-2.5 text-center font-mono text-base font-bold tracking-[0.3em] text-white placeholder:tracking-normal placeholder:font-sans placeholder:text-sm placeholder:font-normal placeholder:text-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500"
+              className="w-full border border-slate-300 bg-white px-3 py-2 text-center text-base font-bold tracking-[0.25em] text-arena placeholder:text-sm placeholder:font-normal placeholder:tracking-normal placeholder:text-slate-400 focus:border-nba-blue focus:outline-none"
             />
           </div>
 
-          {/* Optional Owner / Demo VIP Pass (Collapsed by Default) */}
-          <div className="pt-1">
+          {/* Optional Owner / VIP Pass */}
+          <div>
             <button
               type="button"
               onClick={() => setShowVipInput((v) => !v)}
-              className="text-[11px] font-medium text-slate-400 underline decoration-slate-600 underline-offset-2 hover:text-sky-400"
+              className="text-xs font-medium text-slate-500 underline decoration-slate-300 underline-offset-2 hover:text-arena"
             >
               {showVipInput
-                ? "Hide Owner / VIP Pass"
-                : "Have an Owner / Demo VIP Pass?"}
+                ? "Hide owner pass"
+                : "Have an owner or demo pass?"}
             </button>
             {showVipInput && (
               <input
                 type="password"
                 value={vipPasscode}
                 onChange={(e) => setVipPasscode(e.target.value)}
-                placeholder="Enter VIP passcode (bypasses 10/day limit)"
+                placeholder="Enter passcode to remove the 10/day limit"
                 autoComplete="off"
-                className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none"
+                className="mt-2 w-full border border-slate-300 bg-white px-3 py-2 text-xs text-arena placeholder:text-slate-400 focus:border-nba-blue focus:outline-none"
               />
             )}
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+            <div className="border border-nba-red/30 bg-nba-red/5 px-3 py-2 text-xs text-nba-red">
               {error}
             </div>
           )}
@@ -294,10 +296,10 @@ export function VerificationGate({
           <button
             type="submit"
             disabled={submitting || loadingCaptcha}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-sky-500/20 transition hover:from-sky-400 hover:to-indigo-500 disabled:opacity-50"
+            className="flex w-full items-center justify-center gap-2 bg-nba-blue px-4 py-3 text-sm font-semibold text-white transition-[background-color,transform] duration-150 hover:bg-nba-red active:translate-y-px disabled:opacity-50"
           >
             <Lock className="h-4 w-4" />
-            {submitting ? "Verifying..." : "Verify & Unlock AI GM"}
+            {submitting ? "Verifying..." : "Verify human access"}
           </button>
         </form>
       </div>

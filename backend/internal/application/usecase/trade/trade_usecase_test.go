@@ -155,3 +155,78 @@ func TestEvaluateTrade_CombinesSalaryMathAndAIResponse(t *testing.T) {
 		t.Errorf("expected 1 LLM call due to caching, got %d", llm.calls)
 	}
 }
+
+func TestEvaluateTrade_BalancedValueStillSuggestsCapFillersWhenIllegal(t *testing.T) {
+	teamRepo := &mockTeamRepo{teams: map[int]entity.TeamWithPayroll{
+		1: {Team: entity.Team{ID: 1, Abbreviation: "GSW", Name: "Golden State Warriors", TeamDirection: "contender"}, TotalPayrollUSD: 199_000_000},
+		2: {Team: entity.Team{ID: 2, Abbreviation: "CHA", Name: "Charlotte Hornets", TeamDirection: "rebuilding"}, TotalPayrollUSD: 138_000_000},
+	}}
+	playerRepo := &mockPlayerRepo{players: []entity.Player{
+		{ID: "p1", TeamID: 1, TeamAbbreviation: "GSW", Name: "Kristaps Porzingis", SalaryUSD: 2_100_000, MarketValue: 70, PotentialTier: "starter"},
+		{ID: "p3", TeamID: 1, TeamAbbreviation: "GSW", Name: "Buddy Hield", SalaryUSD: 9_200_000, MarketValue: 55, PotentialTier: "veteran"},
+		{ID: "p4", TeamID: 1, TeamAbbreviation: "GSW", Name: "Moses Moody", SalaryUSD: 11_500_000, MarketValue: 62, PotentialTier: "role_player"},
+		{ID: "p2", TeamID: 2, TeamAbbreviation: "CHA", Name: "Naz Reid", SalaryUSD: 23_280_000, MarketValue: 74, PotentialTier: "starter"},
+	}}
+	capSvc := service.NewSalaryCapService(140_588_000, 170_814_000, 178_132_000)
+
+	// LLM says balanced deal and leaves recommended_fillers empty
+	llm := &mockLLM{responseJSON: `{
+		"fairness_score": 48,
+		"verdict": "equal",
+		"summary": "Balanced value swap.",
+		"balancing": {
+			"team_that_needs_to_add": "none",
+			"recommended_picks": [],
+			"recommended_fillers": [],
+			"explanation": "Player values are closely aligned."
+		},
+		"player_breakdowns": []
+	}`}
+
+	uc := NewUseCase(teamRepo, playerRepo, &mockHistoryRepo{}, capSvc, llm, "gemini-3.5-flash-lite")
+	res, err := uc.EvaluateTrade(context.Background(), dto.EvaluateTradeRequest{
+		TeamAID:        1,
+		TeamAPlayerIDs: []string{"p1"},
+		TeamBID:        2,
+		TeamBPlayerIDs: []string{"p2"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if res.Verdict != "equal" {
+		t.Errorf("expected equal verdict, got %s", res.Verdict)
+	}
+	if len(res.Balancing.RecommendedFillers) == 0 {
+		t.Fatalf("expected deterministic cap fillers to be populated for GSW")
+	}
+	if res.Balancing.TeamThatNeedsToAdd != "GSW" {
+		t.Errorf("expected GSW to add fillers, got %s", res.Balancing.TeamThatNeedsToAdd)
+	}
+}
+
+func TestComputeScoreFromVerdict(t *testing.T) {
+	cases := []struct {
+		name      string
+		favored   string
+		margin    int
+		fallback  int
+		wantScore int
+	}{
+		{name: "team A wins by 22", favored: "GSW", margin: 22, fallback: 45, wantScore: 72},
+		{name: "team B wins by 20", favored: "CHA", margin: 20, fallback: 55, wantScore: 30},
+		{name: "even trade", favored: "EVEN", margin: 10, fallback: 45, wantScore: 50},
+		{name: "team_a alias", favored: "team_a", margin: 15, fallback: 40, wantScore: 65},
+		{name: "team_b alias", favored: "team_b", margin: 35, fallback: 80, wantScore: 15},
+		{name: "clamps margin over 50", favored: "GSW", margin: 90, fallback: 50, wantScore: 100},
+		{name: "fallback when empty", favored: "", margin: 0, fallback: 62, wantScore: 62},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := computeScoreFromVerdict(tc.favored, tc.margin, tc.fallback, "GSW", "CHA")
+			if got != tc.wantScore {
+				t.Errorf("got %d, want %d", got, tc.wantScore)
+			}
+		})
+	}
+}

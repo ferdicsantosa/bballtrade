@@ -21,7 +21,10 @@ Evaluate NBA trades realistically using:
 1. Contract value & years remaining (team-friendly rookie/prime deals add value; aging supermax contracts reduce trade value).
 2. Current production (PPG, RPG, APG) and two-way impact.
 3. Age & potential upside curve (young high-upside players carry premium value).
-4. Team direction (contenders value win-now stars/wings; rebuilding teams value young talent and 1st-round picks).
+4. Team direction & strategic goals:
+   - Win-now / contender teams prioritize immediate star impact, playoff fit, and two-way starters.
+   - Rebuilding / retooling teams value young high-upside talent, 1st-round picks, AND future cap-space flexibility.
+   - Cap-Space Relief & Expiring Contracts: Shedding multi-year salary in exchange for 1-year expiring contracts is a real asset for teams looking to clear cap space and reset their roster. Distinguish negative/heavy contracts (where cap relief alone can make a deal fair) from positive-value prime contracts (where a rebuilding team appreciates cap relief but still expects draft picks or young talent on top).
 5. Draft pick valuation benchmarks:
    - Unprotected 1st-round pick (especially from an aging/rebuilding team) = high asset.
    - Protected 1st-round pick (top-10 / lottery protected) = medium-high asset.
@@ -405,14 +408,17 @@ func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeReque
 	valA := sumMarketValue(playersA)
 	valB := sumMarketValue(playersB)
 
+	goalA := formatTeamGoal(req.TeamAGoal, teamA.TeamDirection)
+	goalB := formatTeamGoal(req.TeamBGoal, teamB.TeamDirection)
+
 	prompt := fmt.Sprintf(`MODE 2 — HEAD-TO-HEAD TRADE EVALUATOR
 
 READ CAREFULLY — WHO ACQUIRES WHOM IN THIS HYPOTHETICAL TRADE:
-1. %s (%s) ACQUIRES / RECEIVES: %s (plus picks: %s)
+1. %s (%s | Goal: %s) ACQUIRES / RECEIVES: %s (plus picks: %s)
    - %s is GIVING UP: %s (plus picks: %s)
    - Incoming player value for %s = %d vs Outgoing player value = %d (Net for %s: %+d)
 
-2. %s (%s) ACQUIRES / RECEIVES: %s (plus picks: %s)
+2. %s (%s | Goal: %s) ACQUIRES / RECEIVES: %s (plus picks: %s)
    - %s is GIVING UP: %s (plus picks: %s)
    - Incoming player value for %s = %d vs Outgoing player value = %d (Net for %s: %+d)
 
@@ -438,24 +444,28 @@ Historical Benchmark NBA Trades (general market pricing reference):
 %s
 
 Task:
-Evaluate this hypothetical trade using the EXACT acquisitions listed above.
-- Scoring scale:
-  * 0..43   => favors %s (Team B) — %s got the better/younger asset, so %s MUST ADD draft picks/fillers.
-  * 44..56  => equal / fair trade.
-  * 57..100 => favors %s (Team A) — %s got the better/younger asset, so %s MUST ADD draft picks/fillers.
+Evaluate this hypothetical trade using the EXACT acquisitions and each team's stated Goal above (including cap-space relief and roster rebuild considerations).
+- Set "favored_team" to:
+  * "%s" if %s gets the clearly better deal
+  * "%s" if %s gets the clearly better deal
+  * "equal" if the trade is balanced
+- Set "advantage_margin" from 0 (dead even) to 50 (massive landslide) matching how strongly favored_team wins the deal.
+- MANDATORY SALARY FILLER RULE: Even if the trade is balanced in value, if Overall Cap Legal is false (either team has filler needed > $0), you MUST populate balancing.recommended_fillers with specific player name(s) from that team's Bench/Other Roster whose salaries cover the exact filler gap, set team_that_needs_to_add to that team, and explain how adding them makes the deal cap-legal.
 
-Return strictly valid JSON with this exact schema (fill team_a_receives and team_b_receives FIRST to lock in the direction):
+Return strictly valid JSON with this exact schema (fill team_a_receives, team_b_receives, favored_team, and advantage_margin FIRST):
 {
   "team_a_receives": "%s",
   "team_b_receives": "%s",
+  "favored_team": "equal or %s or %s",
+  "advantage_margin": 0,
   "fairness_score": 50,
   "verdict": "equal",
-  "summary": "2-3 sentence executive GM verdict stating who ACQUIRES whom, referencing age, contract, market value, and historical comps.",
+  "summary": "2-3 sentence executive GM verdict stating who ACQUIRES whom, referencing age, contract, cap-space/rebuild goals, and historical comps.",
   "balancing": {
     "team_that_needs_to_add": "none or %s or %s",
-    "recommended_picks": ["e.g. 2 Unprotected 1st Round Picks"],
-    "recommended_fillers": ["Bench player name from the favored team if needed"],
-    "explanation": "Why the favored team needs to add these picks/fillers to make the trade fair."
+    "recommended_picks": ["e.g. 1 Protected 1st Round Pick"],
+    "recommended_fillers": ["Bench player name from the team that needs salary/value filler"],
+    "explanation": "Why these picks/fillers balance value and/or satisfy salary matching."
   },
   "player_breakdowns": [
     {
@@ -466,10 +476,10 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
     }
   ]
 }`,
-		teamA.Name, teamA.Abbreviation, joinPlayerNames(playersB), formatPicks(req.TeamBPicks),
+		teamA.Name, teamA.Abbreviation, goalA, joinPlayerNames(playersB), formatPicks(req.TeamBPicks),
 		teamA.Abbreviation, joinPlayerNames(playersA), formatPicks(req.TeamAPicks),
 		teamA.Abbreviation, valB, valA, teamA.Abbreviation, valB-valA,
-		teamB.Name, teamB.Abbreviation, joinPlayerNames(playersA), formatPicks(req.TeamAPicks),
+		teamB.Name, teamB.Abbreviation, goalB, joinPlayerNames(playersA), formatPicks(req.TeamAPicks),
 		teamB.Abbreviation, joinPlayerNames(playersB), formatPicks(req.TeamBPicks),
 		teamB.Abbreviation, valA, valB, teamB.Abbreviation, valA-valB,
 		teamA.Abbreviation, teamB.Abbreviation, formatRosterLines(playersB, 10),
@@ -481,13 +491,16 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
 		teamA.Abbreviation, teamA.Abbreviation, formatRosterLines(excludeIDs(rosterA, req.TeamAPlayerIDs), 6),
 		teamB.Abbreviation, teamB.Abbreviation, formatRosterLines(excludeIDs(rosterB, req.TeamBPlayerIDs), 6),
 		formatHistoricalLines(comps),
-		teamB.Abbreviation, teamB.Abbreviation, teamB.Abbreviation,
-		teamA.Abbreviation, teamA.Abbreviation, teamA.Abbreviation,
+		teamA.Abbreviation, teamA.Abbreviation,
+		teamB.Abbreviation, teamB.Abbreviation,
 		joinPlayerNames(playersB), joinPlayerNames(playersA),
+		teamA.Abbreviation, teamB.Abbreviation,
 		teamA.Abbreviation, teamB.Abbreviation,
 	)
 
 	var aiOut struct {
+		FavoredTeam      string                     `json:"favored_team"`
+		AdvantageMargin  int                        `json:"advantage_margin"`
 		FairnessScore    int                        `json:"fairness_score"`
 		Verdict          string                     `json:"verdict"`
 		Summary          string                     `json:"summary"`
@@ -498,9 +511,36 @@ Return strictly valid JSON with this exact schema (fill team_a_receives and team
 		return nil, err
 	}
 
-	// Clamp score and derive verdict deterministically so meter & badge can never contradict.
-	score := clampScore(aiOut.FairnessScore)
+	// Derive 0..100 score deterministically from favored_team + advantage_margin when provided,
+	// preventing lightweight models from inverting the bidirectional 0..50..100 scale.
+	score := computeScoreFromVerdict(aiOut.FavoredTeam, aiOut.AdvantageMargin, aiOut.FairnessScore, teamA.Abbreviation, teamB.Abbreviation)
 	verdict := verdictFromScore(score)
+
+	// Deterministic safety net: if the trade is cap-illegal (filler salary needed) and the LLM
+	// omitted concrete filler players (common when value is balanced), suggest real bench contracts.
+	if len(aiOut.Balancing.RecommendedFillers) == 0 {
+		if salaryCheck.TeamA.FillerNeededUSD > 0 {
+			fillers := suggestCapFillers(excludeIDs(rosterA, req.TeamAPlayerIDs), salaryCheck.TeamA.FillerNeededUSD)
+			if len(fillers) > 0 {
+				aiOut.Balancing.RecommendedFillers = fillers
+				if aiOut.Balancing.TeamThatNeedsToAdd == "" || strings.EqualFold(aiOut.Balancing.TeamThatNeedsToAdd, "none") {
+					aiOut.Balancing.TeamThatNeedsToAdd = teamA.Abbreviation
+				}
+				aiOut.Balancing.Explanation = strings.TrimSpace(aiOut.Balancing.Explanation) +
+					fmt.Sprintf(" To satisfy 125%% + $250K salary matching, %s must add at least $%.2fM in outgoing salary.", teamA.Abbreviation, millions(salaryCheck.TeamA.FillerNeededUSD))
+			}
+		} else if salaryCheck.TeamB.FillerNeededUSD > 0 {
+			fillers := suggestCapFillers(excludeIDs(rosterB, req.TeamBPlayerIDs), salaryCheck.TeamB.FillerNeededUSD)
+			if len(fillers) > 0 {
+				aiOut.Balancing.RecommendedFillers = fillers
+				if aiOut.Balancing.TeamThatNeedsToAdd == "" || strings.EqualFold(aiOut.Balancing.TeamThatNeedsToAdd, "none") {
+					aiOut.Balancing.TeamThatNeedsToAdd = teamB.Abbreviation
+				}
+				aiOut.Balancing.Explanation = strings.TrimSpace(aiOut.Balancing.Explanation) +
+					fmt.Sprintf(" To satisfy 125%% + $250K salary matching, %s must add at least $%.2fM in outgoing salary.", teamB.Abbreviation, millions(salaryCheck.TeamB.FillerNeededUSD))
+			}
+		}
+	}
 
 	res := &dto.EvaluateTradeResponse{
 		TeamA:            *teamA,
@@ -588,10 +628,49 @@ func buildEvaluateCacheKey(req dto.EvaluateTradeRequest) string {
 	bIDs := append([]string(nil), req.TeamBPlayerIDs...)
 	sort.Strings(aIDs)
 	sort.Strings(bIDs)
-	return fmt.Sprintf("eval:%d:[%s]:%s|%d:[%s]:%s",
-		req.TeamAID, strings.Join(aIDs, ","), formatPicks(req.TeamAPicks),
-		req.TeamBID, strings.Join(bIDs, ","), formatPicks(req.TeamBPicks),
+	return fmt.Sprintf("eval:%d:[%s]:%s:%s|%d:[%s]:%s:%s",
+		req.TeamAID, strings.Join(aIDs, ","), formatPicks(req.TeamAPicks), req.TeamAGoal,
+		req.TeamBID, strings.Join(bIDs, ","), formatPicks(req.TeamBPicks), req.TeamBGoal,
 	)
+}
+
+func formatTeamGoal(goal, defaultDirection string) string {
+	switch strings.ToLower(strings.TrimSpace(goal)) {
+	case "win_now":
+		return "Win now (prioritize immediate championship/playoff talent)"
+	case "rebuild_picks":
+		return "Rebuild roster for the future (prioritize draft picks, young upside, and long-term flexibility)"
+	case "clear_cap":
+		return "Clear cap space & reset roster (strongly value expiring contracts and shedding multi-year salary)"
+	default:
+		return fmt.Sprintf("Default franchise direction (%s)", defaultDirection)
+	}
+}
+
+func computeScoreFromVerdict(favoredTeam string, margin, fallbackScore int, teamAAbbr, teamBAbbr string) int {
+	fav := strings.ToUpper(strings.TrimSpace(favoredTeam))
+	if margin < 0 {
+		margin = -margin
+	}
+	if margin > 50 {
+		margin = 50
+	}
+	switch {
+	case fav == strings.ToUpper(teamAAbbr) || fav == "TEAM_A" || fav == "TEAM A":
+		if margin < 8 {
+			margin = 12
+		}
+		return clampScore(50 + margin)
+	case fav == strings.ToUpper(teamBAbbr) || fav == "TEAM_B" || fav == "TEAM B":
+		if margin < 8 {
+			margin = 12
+		}
+		return clampScore(50 - margin)
+	case fav == "EQUAL" || fav == "EVEN" || fav == "NONE":
+		return 50
+	default:
+		return clampScore(fallbackScore)
+	}
 }
 
 func (uc *UseCase) callLLMJSON(ctx context.Context, userPrompt string, dest any) error {
@@ -803,4 +882,63 @@ func filterConflictingComps(comps []entity.HistoricalTrade, traded []entity.Play
 		}
 	}
 	return out
+}
+
+// suggestCapFillers picks 1-3 realistic non-superstar bench/rotation contracts from a team's remaining roster
+// whose combined salaries cover neededUSD so the user always sees concrete cap-matching options.
+func suggestCapFillers(available []entity.Player, neededUSD int64) []string {
+	if neededUSD <= 0 || len(available) == 0 {
+		return nil
+	}
+	// Prefer non-superstar/non-all-star contracts first, sorted by closest salary descending.
+	candidates := make([]entity.Player, 0, len(available))
+	for _, p := range available {
+		if p.PotentialTier == "superstar" {
+			continue
+		}
+		candidates = append(candidates, p)
+	}
+	if len(candidates) == 0 {
+		candidates = append(candidates, available...)
+	}
+
+	sort.Slice(candidates, func(i, j int) bool {
+		// Prefer role_player/veteran/starter over all_star, then higher salary to minimize player count.
+		iStar := candidates[i].PotentialTier == "all_star"
+		jStar := candidates[j].PotentialTier == "all_star"
+		if iStar != jStar {
+			return !iStar
+		}
+		return candidates[i].SalaryUSD > candidates[j].SalaryUSD
+	})
+
+	// Try to find a single contract that cleanly covers neededUSD without huge overkill.
+	var bestSingle *entity.Player
+	for i := range candidates {
+		p := candidates[i]
+		if p.SalaryUSD >= neededUSD {
+			if bestSingle == nil || p.SalaryUSD < bestSingle.SalaryUSD {
+				cp := p
+				bestSingle = &cp
+			}
+		}
+	}
+	if bestSingle != nil && bestSingle.SalaryUSD <= neededUSD*2 {
+		return []string{fmt.Sprintf("%s ($%.2fM)", bestSingle.Name, millions(bestSingle.SalaryUSD))}
+	}
+
+	// Otherwise combine up to 3 contracts greedily until neededUSD is met.
+	var picked []string
+	var sum int64
+	for _, p := range candidates {
+		if len(picked) >= 3 || sum >= neededUSD {
+			break
+		}
+		if p.SalaryUSD <= 0 {
+			continue
+		}
+		picked = append(picked, fmt.Sprintf("%s ($%.2fM)", p.Name, millions(p.SalaryUSD)))
+		sum += p.SalaryUSD
+	}
+	return picked
 }

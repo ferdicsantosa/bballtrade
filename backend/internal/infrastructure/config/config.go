@@ -117,7 +117,7 @@ func Load() *Config {
 			Port:               getEnv("PORT", getEnv("SERVER_PORT", "8080")),
 			CORSAllowedOrigins: splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "http://localhost:3000")),
 			ReadTimeout:        getDuration("SERVER_READ_TIMEOUT", 30*time.Second),
-			WriteTimeout:       getDuration("SERVER_WRITE_TIMEOUT", 60*time.Second),
+			WriteTimeout:       getDuration("SERVER_WRITE_TIMEOUT", 90*time.Second),
 			IdleTimeout:        getDuration("SERVER_IDLE_TIMEOUT", 120*time.Second),
 			ShutdownTimeout:    getDuration("SERVER_SHUTDOWN_TIMEOUT", 15*time.Second),
 		},

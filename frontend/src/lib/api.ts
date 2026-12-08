@@ -84,36 +84,50 @@ export const api = {
       `/v1/teams/${teamId}/players`
     ),
 
-  findByTarget: (body: {
-    my_team_id: number;
-    target_team_id: number;
-    target_player_id: string;
-  }) =>
+  findByTarget: (
+    body: {
+      my_team_id: number;
+      target_team_id: number;
+      target_player_id: string;
+    },
+    signal?: AbortSignal
+  ) =>
     request<FindTradesResponse>("/v1/trades/find-by-target", {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
     }),
 
-  findByOffer: (body: {
-    my_team_id: number;
-    offered_player_id: string;
-    target_team_id?: number;
-  }) =>
+  findByOffer: (
+    body: {
+      my_team_id: number;
+      offered_player_id: string;
+      target_team_id?: number;
+    },
+    signal?: AbortSignal
+  ) =>
     request<FindTradesResponse>("/v1/trades/find-by-offer", {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
     }),
 
-  evaluateTrade: (body: {
-    team_a_id: number;
-    team_a_player_ids: string[];
-    team_a_picks: DraftPick[];
-    team_b_id: number;
-    team_b_player_ids: string[];
-    team_b_picks: DraftPick[];
-  }) =>
+  evaluateTrade: (
+    body: {
+      team_a_id: number;
+      team_a_player_ids: string[];
+      team_a_picks: DraftPick[];
+      team_a_goal?: string;
+      team_b_id: number;
+      team_b_player_ids: string[];
+      team_b_picks: DraftPick[];
+      team_b_goal?: string;
+    },
+    signal?: AbortSignal
+  ) =>
     request<EvaluateTradeResponse>("/v1/trades/evaluate", {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
     }),
 };

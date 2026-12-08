@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/dto"
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/usecase/trade"
@@ -16,6 +17,17 @@ func NewTradeHandler(uc *trade.UseCase) *TradeHandler {
 	return &TradeHandler{uc: uc}
 }
 
+func tradeErrorStatus(err error) int {
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "timed out") || strings.Contains(msg, "deadline exceeded") {
+		return http.StatusGatewayTimeout
+	}
+	if strings.Contains(msg, "llm ") || strings.Contains(msg, "gemini") || strings.Contains(msg, "high demand") {
+		return http.StatusBadGateway
+	}
+	return http.StatusBadRequest
+}
+
 // FindByTarget handles Mode 1a: POST /v1/trades/find-by-target
 func (h *TradeHandler) FindByTarget(w http.ResponseWriter, r *http.Request) {
 	var req dto.FindByTargetRequest
@@ -26,7 +38,7 @@ func (h *TradeHandler) FindByTarget(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.FindByTarget(r.Context(), req)
 	if err != nil {
-		WriteError(w, http.StatusBadRequest, err.Error())
+		WriteError(w, tradeErrorStatus(err), err.Error())
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
@@ -42,7 +54,7 @@ func (h *TradeHandler) FindByOffer(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.FindByOffer(r.Context(), req)
 	if err != nil {
-		WriteError(w, http.StatusBadRequest, err.Error())
+		WriteError(w, tradeErrorStatus(err), err.Error())
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
@@ -58,7 +70,7 @@ func (h *TradeHandler) EvaluateTrade(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.EvaluateTrade(r.Context(), req)
 	if err != nil {
-		WriteError(w, http.StatusBadRequest, err.Error())
+		WriteError(w, tradeErrorStatus(err), err.Error())
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)

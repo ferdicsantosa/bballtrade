@@ -1,15 +1,7 @@
 "use client";
 
 import React from "react";
-import {
-  AlertTriangle,
-  ArrowLeftRight,
-  Award,
-  CheckCircle2,
-  History,
-  Scale,
-  Sparkles,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { formatMoney } from "@/lib/api";
 import type {
   EvaluateTradeResponse,
@@ -21,144 +13,149 @@ import { SalaryCapBar } from "./SalaryCapBar";
 function HistoricalCompsSection({ comps }: { comps: HistoricalTrade[] }) {
   if (!comps || comps.length === 0) return null;
   return (
-    <div className="rounded-2xl border border-slate-800 bg-court-900/70 p-5">
-      <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-        <History className="h-4 w-4 text-sky-400" />
-        Historical NBA Trade Benchmarks Referenced by AI
+    <section className="border-t-2 border-arena pt-5">
+      <div className="mb-3 flex items-baseline justify-between gap-2">
+        <h3 className="font-display text-2xl font-bold text-arena">
+          Comparable NBA trades
+        </h3>
+        <span className="text-xs text-slate-500">
+          League market benchmarks
+        </span>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="divide-y divide-slate-200 border border-slate-200 bg-white">
         {comps.map((c) => (
-          <div
-            key={c.id || c.title}
-            className="rounded-xl border border-slate-800/80 bg-court-950/60 p-3.5"
-          >
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-white">{c.title}</span>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+          <div key={c.id || c.title} className="p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h4 className="text-sm font-bold text-arena">{c.title}</h4>
+              <span className="tabular-nums text-xs font-semibold text-nba-blue">
                 {c.season}
               </span>
             </div>
-            <p className="text-[11px] leading-relaxed text-slate-400">
+            <p className="mt-1 max-w-[74ch] text-xs leading-relaxed text-slate-700">
               {c.summary}
             </p>
-            <p className="mt-1.5 text-[11px] italic text-sky-300/90">
-              GM Lesson: {c.valuation_lesson}
+            <p className="mt-1.5 max-w-[74ch] text-xs font-semibold text-nba-blue">
+              Takeaway: {c.valuation_lesson}
             </p>
           </div>
         ))}
       </div>
-    </div>
+    </section>
   );
 }
 
 export function DiscoveryResults({ data }: { data: FindTradesResponse }) {
   return (
-    <div className="space-y-6">
-      {/* Headline Summary */}
-      <div className="rounded-2xl border border-sky-500/30 bg-gradient-to-br from-sky-500/10 via-court-900 to-court-900 p-5">
-        <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-sky-400">
-          <Sparkles className="h-4 w-4" />
-          AI Front Office Scout · {data.focus_player.name} (
-          {formatMoney(data.focus_player.salary_usd)})
+    <div className="space-y-8">
+      {/* Scouting Brief */}
+      <section className="border border-nba-blue/25 bg-nba-blue/[0.04] p-5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-display text-2xl font-bold text-arena">
+            {data.focus_player.name} trade market
+          </h3>
+          <span className="tabular-nums text-sm font-bold text-nba-blue">
+            {formatMoney(data.focus_player.salary_usd)} salary
+          </span>
         </div>
-        <p className="text-sm leading-relaxed text-slate-200">
+        <p className="mt-2 max-w-[74ch] text-sm leading-relaxed text-slate-700">
           {data.headline_summary}
         </p>
-      </div>
+      </section>
 
-      {/* Trade Packages */}
-      <div className="grid gap-5 lg:grid-cols-3">
+      {/* Proposed Deal Sheets */}
+      <section className="grid gap-5 lg:grid-cols-3">
         {data.packages.map((pkg, idx) => (
-          <div
+          <article
             key={idx}
-            className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-court-900 p-5 shadow-lg"
+            className="flex flex-col justify-between border border-slate-200 bg-white"
           >
             <div>
-              <div className="mb-3 flex items-start justify-between gap-2">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-muted/60 px-4 py-3">
                 <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
-                    Option #{idx + 1} · {pkg.partner_team_abbr}
-                  </span>
-                  <h4 className="text-base font-bold text-white">
+                  <h4 className="font-display text-xl font-bold leading-tight text-arena">
                     {pkg.title}
                   </h4>
-                  <p className="text-xs text-slate-400">
-                    Partner: {pkg.partner_team_name}
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    With {pkg.partner_team_name} ({pkg.partner_team_abbr})
                   </p>
                 </div>
-                <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-1 font-mono text-xs font-bold text-emerald-300">
-                  {pkg.fairness_score}/100
-                </span>
-              </div>
-
-              {/* Outgoing vs Incoming */}
-              <div className="my-4 space-y-3 rounded-xl border border-slate-800/80 bg-court-950/70 p-3.5">
-                <div>
-                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-rose-400">
-                    {data.my_team.abbreviation} Sends
+                <div className="shrink-0 bg-arena px-2.5 py-1 text-right text-white">
+                  <div className="font-display text-lg font-bold leading-none tabular-nums">
+                    {pkg.fairness_score}
                   </div>
-                  <ul className="space-y-1 text-xs text-slate-200">
-                    {pkg.my_team_sends_players.map((p, i) => (
-                      <li key={i} className="font-medium">
-                        • {p}
-                      </li>
-                    ))}
-                    {pkg.my_team_sends_picks?.map((pk, i) => (
-                      <li key={`pk-${i}`} className="text-amber-300">
-                        + {pk}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="border-t border-slate-800/80 pt-2.5">
-                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                    {data.my_team.abbreviation} Receives
-                  </div>
-                  <ul className="space-y-1 text-xs text-slate-200">
-                    {pkg.my_team_receives_players.map((p, i) => (
-                      <li key={i} className="font-medium">
-                        • {p}
-                      </li>
-                    ))}
-                    {pkg.my_team_receives_picks?.map((pk, i) => (
-                      <li key={`rpk-${i}`} className="text-amber-300">
-                        + {pk}
-                      </li>
-                    ))}
-                  </ul>
+                  <div className="text-[10px] text-white/75">of 100</div>
                 </div>
               </div>
 
-              <p className="text-xs leading-relaxed text-slate-300">
-                {pkg.gm_reasoning}
-              </p>
+              <div className="space-y-4 p-4">
+                <div className="grid grid-cols-2 gap-3 border-b border-slate-200 pb-4">
+                  <div>
+                    <div className="mb-1.5 text-xs font-bold text-nba-red">
+                      {data.my_team.abbreviation} sends
+                    </div>
+                    <ul className="space-y-1 text-xs text-arena">
+                      {pkg.my_team_sends_players.map((p, i) => (
+                        <li key={i} className="font-medium">
+                          {p}
+                        </li>
+                      ))}
+                      {pkg.my_team_sends_picks?.map((pk, i) => (
+                        <li
+                          key={`pk-${i}`}
+                          className="font-semibold text-nba-gold"
+                        >
+                          + {pk}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  <div className="border-l border-slate-200 pl-3">
+                    <div className="mb-1.5 text-xs font-bold text-nba-green">
+                      {data.my_team.abbreviation} receives
+                    </div>
+                    <ul className="space-y-1 text-xs text-arena">
+                      {pkg.my_team_receives_players.map((p, i) => (
+                        <li key={i} className="font-medium">
+                          {p}
+                        </li>
+                      ))}
+                      {pkg.my_team_receives_picks?.map((pk, i) => (
+                        <li
+                          key={`rpk-${i}`}
+                          className="font-semibold text-nba-gold"
+                        >
+                          + {pk}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                <p className="text-xs leading-relaxed text-slate-700">
+                  {pkg.gm_reasoning}
+                </p>
+              </div>
             </div>
 
             {pkg.salary_check && (
-              <div className="mt-4 border-t border-slate-800 pt-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold">
-                  {pkg.salary_check.overall_cap_legal ? (
-                    <>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                      <span className="text-emerald-300">
-                        Salary Matching Legal (125% + $250K)
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="h-4 w-4 text-amber-400" />
-                      <span className="text-amber-300">
-                        Cap Warning — Needs Filler Salary
-                      </span>
-                    </>
-                  )}
-                </div>
+              <div className="border-t border-slate-200 bg-court px-4 py-2.5 text-xs font-semibold">
+                {pkg.salary_check.overall_cap_legal ? (
+                  <span className="inline-flex items-center gap-1.5 text-nba-green">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Salary match legal
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-nba-red">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Needs filler salary to match cap
+                  </span>
+                )}
               </div>
             )}
-          </div>
+          </article>
         ))}
-      </div>
+      </section>
 
       <HistoricalCompsSection comps={data.historical_comps} />
     </div>
@@ -166,109 +163,114 @@ export function DiscoveryResults({ data }: { data: FindTradesResponse }) {
 }
 
 export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
-  const verdictBadge =
+  const verdictLabel =
     data.verdict === "equal"
-      ? {
-          label: "Fair / Equal Value Trade",
-          cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-        }
+      ? "Balanced deal"
       : data.verdict === "favors_team_a"
-      ? {
-          label: `Favors ${data.team_a.abbreviation}`,
-          cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-        }
-      : {
-          label: `Favors ${data.team_b.abbreviation}`,
-          cls: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-        };
+      ? `Favors ${data.team_a.abbreviation}`
+      : `Favors ${data.team_b.abbreviation}`;
+
+  const verdictTone =
+    data.verdict === "equal"
+      ? "bg-nba-green text-white"
+      : "bg-nba-red text-white";
 
   return (
-    <div className="space-y-6">
-      {/* Executive Verdict + Fairness Meter */}
-      <div className="rounded-2xl border border-slate-800 bg-court-900 p-6 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Scale className="h-5 w-5 text-sky-400" />
-            <h3 className="text-lg font-bold text-white">
-              AI GM Trade Evaluation
-            </h3>
+    <div className="space-y-8">
+      {/* Arena Broadcast Scoreboard Verdict */}
+      <section className="border border-slate-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-4 bg-arena px-5 py-4 text-white">
+          <div className="flex items-baseline gap-4">
+            <span className="font-display text-4xl font-bold leading-none tabular-nums">
+              {data.fairness_score}
+            </span>
+            <div>
+              <h3 className="font-display text-2xl font-bold leading-none">
+                Trade verdict
+              </h3>
+              <p className="mt-1 text-xs text-white/75">
+                Scale from 0 ({data.team_b.abbreviation}) through 50 (even) to
+                100 ({data.team_a.abbreviation})
+              </p>
+            </div>
           </div>
+
           <span
-            className={`rounded-full border px-3 py-1 text-xs font-bold ${verdictBadge.cls}`}
+            className={`px-3.5 py-1.5 font-display text-lg font-bold tracking-wide ${verdictTone}`}
           >
-            {verdictBadge.label}
+            {verdictLabel}
           </span>
         </div>
 
-        {/* Visual Fairness Balance Meter */}
-        <div className="my-5">
-          <div className="mb-1.5 flex items-center justify-between text-xs font-semibold">
-            <span className="text-slate-300">
-              Favors {data.team_b.abbreviation} (0)
-            </span>
-            <span className="text-emerald-400">
-              Equal (50) · Score: {data.fairness_score}
-            </span>
-            <span className="text-slate-300">
-              Favors {data.team_a.abbreviation} (100)
-            </span>
-          </div>
-          <div className="relative h-3 w-full overflow-hidden rounded-full bg-gradient-to-r from-amber-500/50 via-emerald-500/60 to-amber-500/50">
-            <div className="absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 bg-white/50" />
-            <div
-              className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-sky-400 shadow-lg transition-all"
-              style={{
-                left: `${Math.min(100, Math.max(0, data.fairness_score))}%`,
-              }}
-            />
-          </div>
-        </div>
-
-        <p className="text-sm leading-relaxed text-slate-200">{data.summary}</p>
-
-        {/* Balancing Suggestions (Draft Picks & Fillers) */}
-        {data.balancing && (
-          <div className="mt-5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
-            <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-300">
-              <ArrowLeftRight className="h-4 w-4" />
-              Suggested Value & Cap Adjustments
-              {data.balancing.team_that_needs_to_add &&
-                data.balancing.team_that_needs_to_add !== "none" && (
-                  <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px]">
-                    {data.balancing.team_that_needs_to_add} should add
-                  </span>
-                )}
+        <div className="space-y-5 p-5">
+          {/* Scoreboard Fairness Track */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600">
+              <span>Favors {data.team_b.abbreviation}</span>
+              <span>Even (50)</span>
+              <span>Favors {data.team_a.abbreviation}</span>
             </div>
-            <p className="text-xs leading-relaxed text-slate-300">
-              {data.balancing.explanation}
-            </p>
-            {(data.balancing.recommended_picks?.length > 0 ||
-              data.balancing.recommended_fillers?.length > 0) && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {data.balancing.recommended_picks?.map((pick, i) => (
-                  <span
-                    key={`pick-${i}`}
-                    className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-200"
-                  >
-                    + {pick}
-                  </span>
-                ))}
-                {data.balancing.recommended_fillers?.map((filler, i) => (
-                  <span
-                    key={`filler-${i}`}
-                    className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-semibold text-sky-200"
-                  >
-                    + Filler: {filler}
-                  </span>
-                ))}
-              </div>
-            )}
+            <div className="relative h-3 w-full bg-muted">
+              <div className="absolute left-1/2 top-0 h-full w-[2px] -translate-x-1/2 bg-slate-400" />
+              <div
+                className="absolute top-1/2 h-5 w-2.5 -translate-x-1/2 -translate-y-1/2 bg-nba-blue ring-2 ring-white transition-all"
+                style={{
+                  left: `${Math.min(100, Math.max(0, data.fairness_score))}%`,
+                }}
+              />
+            </div>
           </div>
-        )}
-      </div>
+
+          <p className="max-w-[74ch] text-sm leading-relaxed text-arena">
+            {data.summary}
+          </p>
+
+          {/* Balancing Adjustments */}
+          {data.balancing && (
+            <div className="border border-nba-gold/40 bg-nba-gold/[0.06] p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h4 className="font-display text-xl font-bold text-arena">
+                  Draft pick and cap balancing
+                </h4>
+                {data.balancing.team_that_needs_to_add &&
+                  data.balancing.team_that_needs_to_add !== "none" && (
+                    <span className="text-xs font-bold text-nba-red">
+                      {data.balancing.team_that_needs_to_add} needs to add
+                    </span>
+                  )}
+              </div>
+              <p className="mt-1.5 max-w-[74ch] text-xs leading-relaxed text-slate-700">
+                {data.balancing.explanation}
+              </p>
+
+              {(data.balancing.recommended_picks?.length > 0 ||
+                data.balancing.recommended_fillers?.length > 0) && (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {data.balancing.recommended_picks?.map((pick, i) => (
+                    <span
+                      key={`pick-${i}`}
+                      className="border border-nba-gold/50 bg-white px-2.5 py-1 text-xs font-bold text-arena"
+                    >
+                      + {pick}
+                    </span>
+                  ))}
+                  {data.balancing.recommended_fillers?.map((filler, i) => (
+                    <span
+                      key={`filler-${i}`}
+                      className="border border-nba-blue/30 bg-white px-2.5 py-1 text-xs font-semibold text-nba-blue"
+                    >
+                      + Filler: {filler}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
 
       {/* Deterministic Salary Cap Impact */}
-      <div className="grid gap-4 md:grid-cols-2">
+      <section className="grid gap-4 md:grid-cols-2">
         <SalaryCapBar
           teamAbbr={data.team_a.abbreviation}
           teamColor={data.team_a.primary_color}
@@ -285,39 +287,38 @@ export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
           thresholds={data.salary_check.thresholds}
           warnings={data.salary_check.team_b.warnings}
         />
-      </div>
+      </section>
 
       {/* Player Contract & Value Grades */}
       {data.player_breakdowns?.length > 0 && (
-        <div className="rounded-2xl border border-slate-800 bg-court-900 p-5">
-          <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-white">
-            <Award className="h-4 w-4 text-emerald-400" />
-            Player Value & Contract Breakdown
-          </div>
-          <div className="grid gap-3 md:grid-cols-2">
+        <section className="border-t-2 border-arena pt-5">
+          <h3 className="mb-3 font-display text-2xl font-bold text-arena">
+            Player contract grades
+          </h3>
+          <div className="grid gap-4 md:grid-cols-2">
             {data.player_breakdowns.map((pb, idx) => (
               <div
                 key={idx}
-                className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-court-950/60 p-3.5"
+                className="flex items-start justify-between gap-4 border border-slate-200 bg-white p-4"
               >
                 <div>
-                  <div className="text-sm font-bold text-white">
+                  <div className="text-sm font-bold text-arena">
                     {pb.player_name}{" "}
-                    <span className="text-xs font-normal text-slate-400">
+                    <span className="font-normal text-slate-500">
                       ({pb.team_abbr})
                     </span>
                   </div>
-                  <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                  <p className="mt-1 text-xs leading-relaxed text-slate-700">
                     {pb.value_summary}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-lg border border-sky-500/30 bg-sky-500/15 px-2.5 py-1 font-mono text-sm font-bold text-sky-300">
+                <span className="shrink-0 bg-nba-blue px-3 py-1 font-display text-xl font-bold text-white">
                   {pb.contract_grade}
                 </span>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       <HistoricalCompsSection comps={data.historical_comps} />

@@ -22,25 +22,29 @@ function classify(payroll: number, t: CapThresholds): CapStatus {
   return "under_cap";
 }
 
-const STATUS_BADGE: Record<
+const STATUS_META: Record<
   CapStatus,
-  { label: string; className: string }
+  { label: string; textClass: string; barClass: string }
 > = {
   under_cap: {
-    label: "Under Cap",
-    className: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+    label: "Under salary cap",
+    textClass: "text-nba-green",
+    barClass: "bg-nba-green",
   },
   over_cap: {
-    label: "Over Salary Cap",
-    className: "bg-sky-500/15 text-sky-300 border-sky-500/30",
+    label: "Over salary cap",
+    textClass: "text-nba-blue",
+    barClass: "bg-nba-blue",
   },
   over_luxury_tax: {
-    label: "Over Luxury Tax",
-    className: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+    label: "Over luxury tax",
+    textClass: "text-nba-gold",
+    barClass: "bg-nba-gold",
   },
   over_first_apron: {
-    label: "Over 1st Apron",
-    className: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+    label: "Over first apron",
+    textClass: "text-nba-red",
+    barClass: "bg-nba-red",
   },
 };
 
@@ -54,106 +58,98 @@ export function SalaryCapBar({
   compact = false,
 }: SalaryCapBarProps) {
   const displayPayroll = postTradePayroll ?? currentPayroll;
-  const maxScale = Math.max(thresholds.first_apron_usd * 1.28, displayPayroll * 1.05);
+  const maxScale = Math.max(
+    thresholds.first_apron_usd * 1.25,
+    displayPayroll * 1.05
+  );
   const pct = (v: number) => Math.min(100, Math.max(0, (v / maxScale) * 100));
 
   const status = classify(displayPayroll, thresholds);
-  const badge = STATUS_BADGE[status];
+  const meta = STATUS_META[status];
   const delta =
     postTradePayroll !== undefined ? postTradePayroll - currentPayroll : 0;
 
   return (
-    <div className="rounded-xl border border-slate-800/90 bg-court-950/70 p-3.5">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+    <div className="border border-slate-200 bg-white px-4 py-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-2.5">
           <span
-            className="inline-block h-2.5 w-2.5 rounded-full"
+            className="inline-block h-2.5 w-2.5 shrink-0 translate-y-[-1px]"
             style={{ backgroundColor: teamColor }}
           />
-          <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-            {teamAbbr} Payroll
+          <span className="font-display text-lg font-bold tracking-wide text-arena">
+            {teamAbbr}
           </span>
-          <span className="font-mono text-sm font-bold text-white">
+          <span className="tabular-nums text-base font-bold text-arena">
             {formatMoney(displayPayroll)}
           </span>
           {postTradePayroll !== undefined && delta !== 0 && (
             <span
-              className={`font-mono text-xs font-medium ${
-                delta > 0 ? "text-amber-400" : "text-emerald-400"
+              className={`tabular-nums text-xs font-semibold ${
+                delta > 0 ? "text-nba-red" : "text-nba-green"
               }`}
             >
-              ({delta > 0 ? "+" : ""}
-              {formatMoney(delta)})
+              {delta > 0 ? "+" : ""}
+              {formatMoney(delta)}
             </span>
           )}
         </div>
 
         <span
-          className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badge.className}`}
+          className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.textClass}`}
         >
           {status === "under_cap" ? (
-            <CheckCircle2 className="h-3 w-3" />
+            <CheckCircle2 className="h-3.5 w-3.5" />
           ) : (
-            <AlertTriangle className="h-3 w-3" />
+            <AlertTriangle className="h-3.5 w-3.5" />
           )}
-          {badge.label}
+          {meta.label}
         </span>
       </div>
 
-      {/* Progress Gauge */}
-      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
+      {/* Cap Scale Track */}
+      <div className="relative h-2 w-full bg-muted">
         <div
-          className={`h-full rounded-full transition-all duration-300 ${
-            status === "over_first_apron"
-              ? "bg-gradient-to-r from-amber-500 to-rose-500"
-              : status === "over_luxury_tax"
-              ? "bg-gradient-to-r from-sky-500 to-amber-500"
-              : status === "over_cap"
-              ? "bg-gradient-to-r from-emerald-500 to-sky-500"
-              : "bg-emerald-500"
-          }`}
+          className={`h-full transition-all duration-300 ${meta.barClass}`}
           style={{ width: `${pct(displayPayroll)}%` }}
         />
-        {/* Cap Line Marker */}
         <div
-          title={`Salary Cap: ${formatMoney(thresholds.salary_cap_usd)}`}
-          className="absolute top-0 h-full w-0.5 bg-sky-300/80"
+          title={`Salary cap: ${formatMoney(thresholds.salary_cap_usd)}`}
+          className="absolute top-[-3px] h-3.5 w-[2px] bg-nba-blue"
           style={{ left: `${pct(thresholds.salary_cap_usd)}%` }}
         />
-        {/* Luxury Tax Marker */}
         <div
-          title={`Luxury Tax: ${formatMoney(thresholds.luxury_tax_usd)}`}
-          className="absolute top-0 h-full w-0.5 bg-amber-300/90"
+          title={`Luxury tax: ${formatMoney(thresholds.luxury_tax_usd)}`}
+          className="absolute top-[-3px] h-3.5 w-[2px] bg-nba-gold"
           style={{ left: `${pct(thresholds.luxury_tax_usd)}%` }}
         />
-        {/* First Apron Marker */}
         <div
-          title={`1st Apron: ${formatMoney(thresholds.first_apron_usd)}`}
-          className="absolute top-0 h-full w-0.5 bg-rose-400/90"
+          title={`First apron: ${formatMoney(thresholds.first_apron_usd)}`}
+          className="absolute top-[-3px] h-3.5 w-[2px] bg-nba-red"
           style={{ left: `${pct(thresholds.first_apron_usd)}%` }}
         />
       </div>
 
       {!compact && (
-        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
           <span>Cap {formatMoney(thresholds.salary_cap_usd)}</span>
-          <span>Tax {formatMoney(thresholds.luxury_tax_usd)}</span>
-          <span>1st Apron {formatMoney(thresholds.first_apron_usd)}</span>
+          <span>Luxury tax {formatMoney(thresholds.luxury_tax_usd)}</span>
+          <span>First apron {formatMoney(thresholds.first_apron_usd)}</span>
         </div>
       )}
 
       {warnings && warnings.length > 0 && (
-        <div className="mt-2.5 space-y-1">
+        <ul className="mt-2.5 space-y-1.5 border-t border-slate-200 pt-2.5">
           {warnings.map((w, i) => (
-            <div
+            <li
               key={i}
-              className="flex items-start gap-1.5 rounded-lg border border-amber-500/20 bg-amber-500/5 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200/90"
+              className="flex items-start gap-2 text-xs leading-relaxed text-nba-red"
             >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{w}</span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );

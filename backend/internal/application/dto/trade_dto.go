@@ -49,9 +49,11 @@ type EvaluateTradeRequest struct {
 	TeamAID        int                `json:"team_a_id"`
 	TeamAPlayerIDs []string           `json:"team_a_player_ids"`
 	TeamAPicks     []entity.DraftPick `json:"team_a_picks,omitempty"`
+	TeamAGoal      string             `json:"team_a_goal,omitempty"` // "", "win_now", "rebuild_picks", "clear_cap"
 	TeamBID        int                `json:"team_b_id"`
 	TeamBPlayerIDs []string           `json:"team_b_player_ids"`
 	TeamBPicks     []entity.DraftPick `json:"team_b_picks,omitempty"`
+	TeamBGoal      string             `json:"team_b_goal,omitempty"` // "", "win_now", "rebuild_picks", "clear_cap"
 }
 
 type PlayerValueBreakdown struct {

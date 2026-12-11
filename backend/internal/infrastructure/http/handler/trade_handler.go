@@ -2,11 +2,13 @@ package handler
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/dto"
 	"github.com/ferdicsantosa/bballtrade/backend/internal/application/usecase/trade"
+	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
 type TradeHandler struct {
@@ -28,6 +30,22 @@ func tradeErrorStatus(err error) int {
 	return http.StatusBadRequest
 }
 
+func writeTradeError(w http.ResponseWriter, r *http.Request, err error) {
+	status := tradeErrorStatus(err)
+	attrs := []any{
+		"request_id", chimw.GetReqID(r.Context()),
+		"path", r.URL.Path,
+		"status", status,
+		"error", err.Error(),
+	}
+	if status >= 500 {
+		slog.Error("trade request failed", attrs...)
+	} else {
+		slog.Warn("trade request rejected", attrs...)
+	}
+	WriteError(w, status, err.Error())
+}
+
 // FindByTarget handles Mode 1a: POST /v1/trades/find-by-target
 func (h *TradeHandler) FindByTarget(w http.ResponseWriter, r *http.Request) {
 	var req dto.FindByTargetRequest
@@ -38,7 +56,7 @@ func (h *TradeHandler) FindByTarget(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.FindByTarget(r.Context(), req)
 	if err != nil {
-		WriteError(w, tradeErrorStatus(err), err.Error())
+		writeTradeError(w, r, err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
@@ -54,7 +72,7 @@ func (h *TradeHandler) FindByOffer(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.FindByOffer(r.Context(), req)
 	if err != nil {
-		WriteError(w, tradeErrorStatus(err), err.Error())
+		writeTradeError(w, r, err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)
@@ -70,7 +88,7 @@ func (h *TradeHandler) EvaluateTrade(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.uc.EvaluateTrade(r.Context(), req)
 	if err != nil {
-		WriteError(w, tradeErrorStatus(err), err.Error())
+		writeTradeError(w, r, err)
 		return
 	}
 	WriteJSON(w, http.StatusOK, res)

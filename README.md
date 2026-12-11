@@ -2,6 +2,18 @@
 
 A production-oriented, full-stack **AI NBA Trade Simulator** built with a **Clean/DDD Go backend**, **PostgreSQL**, **Google Gemini** (via OpenAI-compatible wire format), and a modern **Next.js + Tailwind CSS** sports-analytics frontend.
 
+**Live Demo:** [https://bballtrade.vercel.app](https://bballtrade.vercel.app)
+
+---
+
+## 📸 Screenshots
+
+### Head-to-Head Trade Machine (Per-Team Goals & Live Salary Cap Bars)
+![NBA Trade Machine](docs/screenshots/trade-machine.jpg)
+
+### AI GM Trade Verdict, Cap Analysis & Contract Grades
+![AI GM Trade Verdict](docs/screenshots/trade-verdict.jpg)
+
 ---
 
 ## ✨ Key Features
@@ -20,7 +32,7 @@ A production-oriented, full-stack **AI NBA Trade Simulator** built with a **Clea
   - **100% Read-Only Public DB API** (no public write/admin endpoints to exploit).
   - **Layer 1**: Cloudflare Turnstile server-side verification.
   - **Layer 2**: Server-generated, one-time distorted SVG CAPTCHA.
-  - **Layer 3**: HMAC-SHA256 signed `HttpOnly` verification cookie (30m TTL) + Honeypot field + per-IP sliding-window rate limiting (`60 req/min` reads, `15 req/hr` AI).
+  - **Layer 3**: HMAC-SHA256 signed `HttpOnly` verification cookie (30m TTL) + Honeypot field + per-IP sliding-window rate limiting (`60 req/min` reads, `10 req/day` AI).
 
 ---
 
@@ -36,7 +48,7 @@ bballtrade/
 │   │   ├── seed/               # Idempotent PostgreSQL seeder
 │   │   ├── syncespn/           # Live ESPN NBA roster/salary/stats sync CLI
 │   │   └── importcsv/          # Basketball-Reference CSV importer CLI
-│   ├── data/                   # teams.json (30), players.json (531), historical_trades.json (17)
+│   ├── data/                   # teams.json (30), players.json (531), historical_trades.json (27)
 │   ├── internal/
 │   │   ├── domain/             # Pure entities, repository interfaces, SalaryCapService
 │   │   ├── application/        # Ports, DTOs, Roster & AI Trade use cases

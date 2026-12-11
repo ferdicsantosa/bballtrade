@@ -26,7 +26,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Logger)
+	r.Use(middleware.RequestLogger)
 	r.Use(chimw.Recoverer)
 	r.Use(middleware.CORS(deps.AllowedOrigins))
 

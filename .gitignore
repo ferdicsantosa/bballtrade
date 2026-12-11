@@ -19,6 +19,8 @@ coverage.html
 .env.local
 .env.*.local
 backend/files/etc/bballtrade/.env
+backend/files/etc/bballtrade/*.yaml
+backend/files/etc/bballtrade/*.yml
 frontend/files/etc/bballtrade/.env
 files/etc/bballtrade/.env
 

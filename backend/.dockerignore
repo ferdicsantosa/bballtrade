@@ -1,0 +1,11 @@
+# Exclude local secrets & env files from Docker / Cloud Build context
+files/
+.env
+.env.*
+*.env
+*.yaml
+*.yml
+*.log
+*.tmp
+bin/
+.git/

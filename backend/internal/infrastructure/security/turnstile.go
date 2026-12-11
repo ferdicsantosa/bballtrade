@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -68,6 +69,10 @@ func (t *TurnstileClient) Verify(ctx context.Context, token, remoteIP string) (b
 	var parsed turnstileResponse
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return false, fmt.Errorf("decode turnstile response: %w", err)
+	}
+
+	if !parsed.Success {
+		slog.Warn("turnstile verification rejected", "error_codes", parsed.ErrorCodes, "remote_ip", remoteIP)
 	}
 
 	return parsed.Success, nil

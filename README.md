@@ -14,6 +14,12 @@ A production-oriented, full-stack **AI NBA Trade Simulator** built with a **Clea
 ### AI GM Trade Verdict, Cap Analysis & Contract Grades
 ![AI GM Trade Verdict](docs/screenshots/trade-verdict.jpg)
 
+### Unlimited Multi-Team Trade Machine (2 to 30 Teams, Per-Player Routing & Second Apron)
+![Multi-Team Trade Machine](docs/screenshots/multi-team-machine.png)
+
+### Multi-Team AI GM Grades & CBA Apron Verdict
+![Multi-Team Trade Verdict](docs/screenshots/multi-team-verdict.jpg)
+
 ---
 
 ## ✨ Key Features
@@ -21,10 +27,10 @@ A production-oriented, full-stack **AI NBA Trade Simulator** built with a **Clea
 - **3 Interactive GM Modes**:
   1. **Target a Player (Mode 1a)**: Select your team and a player you want from another team → Gemini generates 3 realistic trade packages from your roster + draft pick adjustments.
   2. **Shop My Player (Mode 1b)**: Select a player from your team to trade away → either pick a specific partner team or let Gemini suggest the **3 best-fit NBA teams** and return packages.
-  3. **Head-to-Head Trade Machine (Mode 2)**: Build multi-player + draft pick packages between any two NBA teams → get deterministic salary-cap math, a 0–100 **Fairness Balance Meter**, recommended draft picks/filler players, contract grades, and **Historical NBA Trade Benchmarks**.
-- **Deterministic NBA Salary Cap Engine (Go)**:
-  - Computes real team payrolls from PostgreSQL against the **Salary Cap (\$140.6M)**, **Luxury Tax (\$170.8M)**, and **First Apron (\$178.1M)**.
-  - Checks simplified **125% + \$250K** salary matching and calculates exact filler salary gaps (never delegating arithmetic to an LLM).
+  3. **2-Team & Unlimited Multi-Team Trade Machine (Mode 2)**: Build multi-player + draft pick packages across **2 to 30 NBA teams** with per-team goals (`Win now`, `Rebuild & picks`, `Clear cap space`), per-player/pick destination routing, compact stateless **Shareable Trade Links**, deterministic salary-cap math, 2-team **Fairness Balance Meter** or N-team **A+ to F Trade Grades**, recommended draft picks/filler players, contract grades, and **Historical NBA Trade Benchmarks**.
+- **Deterministic NBA Salary Cap & Second Apron Engine (Go)**:
+  - Computes real team payrolls from PostgreSQL against the **Salary Cap (\$140.6M)**, **Luxury Tax (\$170.8M)**, **First Apron (\$178.1M)**, and **Second Apron (\$188.9M)**.
+  - Enforces **125% + \$250K** matching for standard over-cap teams, plus strict **Second Apron rules** (**100% outgoing matching** and **no salary aggregation**) and exact filler salary gaps (never delegating arithmetic to an LLM).
 - **Live 2026–27 NBA Dataset (531 Active Players across 30 Teams)**:
   - Stored locally in PostgreSQL (zero runtime dependency on paid NBA APIs).
   - Includes internal CLI tools to refresh all 30 live NBA rosters/salaries/stats from ESPN (`make sync-espn`) or import free Basketball-Reference CSVs (`make import-csv`).
@@ -40,8 +46,9 @@ A production-oriented, full-stack **AI NBA Trade Simulator** built with a **Clea
 
 ```text
 bballtrade/
-├── spec.md                     # Product specification
-├── docs/                       # Technical design & phased task checklist
+├── .github/workflows/ci.yml    # GitHub Actions CI (Go vet/test -race + Next.js build)
+├── spec.md                     # Product specification (SDD)
+├── docs/                       # Technical design, phased tasks & screenshots
 ├── backend/                    # Clean / DDD Go API
 │   ├── cmd/
 │   │   ├── api/                # HTTP server & explicit DI wiring

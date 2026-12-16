@@ -4,10 +4,11 @@ package entity
 type CapStatus string
 
 const (
-	CapStatusUnderCap       CapStatus = "under_cap"
-	CapStatusOverCap        CapStatus = "over_cap"
-	CapStatusOverLuxuryTax  CapStatus = "over_luxury_tax"
-	CapStatusOverFirstApron CapStatus = "over_first_apron"
+	CapStatusUnderCap        CapStatus = "under_cap"
+	CapStatusOverCap         CapStatus = "over_cap"
+	CapStatusOverLuxuryTax   CapStatus = "over_luxury_tax"
+	CapStatusOverFirstApron  CapStatus = "over_first_apron"
+	CapStatusOverSecondApron CapStatus = "over_second_apron"
 )
 
 // DraftPick represents a simplified future draft pick included in a trade proposal.
@@ -34,18 +35,20 @@ type TeamSalaryImpact struct {
 	Warnings            []string  `json:"warnings"`
 }
 
-// SalaryCheckResult aggregates deterministic salary math for both teams in a 2-team trade.
+// SalaryCheckResult aggregates deterministic salary math for 2-team or N-team trades.
 type SalaryCheckResult struct {
-	Thresholds       CapThresholds    `json:"thresholds"`
-	TeamA            TeamSalaryImpact `json:"team_a"`
-	TeamB            TeamSalaryImpact `json:"team_b"`
-	OverallCapLegal  bool             `json:"overall_cap_legal"`
-	SummaryWarnings  []string         `json:"summary_warnings"`
+	Thresholds      CapThresholds      `json:"thresholds"`
+	TeamA           TeamSalaryImpact   `json:"team_a"`
+	TeamB           TeamSalaryImpact   `json:"team_b"`
+	Teams           []TeamSalaryImpact `json:"teams,omitempty"`
+	OverallCapLegal bool               `json:"overall_cap_legal"`
+	SummaryWarnings []string           `json:"summary_warnings"`
 }
 
 // CapThresholds exposes the configured NBA cap lines used in calculations.
 type CapThresholds struct {
-	SalaryCapUSD  int64 `json:"salary_cap_usd"`
-	LuxuryTaxUSD  int64 `json:"luxury_tax_usd"`
-	FirstApronUSD int64 `json:"first_apron_usd"`
+	SalaryCapUSD   int64 `json:"salary_cap_usd"`
+	LuxuryTaxUSD   int64 `json:"luxury_tax_usd"`
+	FirstApronUSD  int64 `json:"first_apron_usd"`
+	SecondApronUSD int64 `json:"second_apron_usd"`
 }

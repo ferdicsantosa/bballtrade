@@ -3,13 +3,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftRight,
+  Check,
   Clock,
+  Link2,
   Loader2,
+  Plus,
   ShieldAlert,
   ShieldCheck,
   X,
 } from "lucide-react";
 import { api, APIError, formatMoney } from "@/lib/api";
+import {
+  buildShareUrl,
+  decodeShareableTrade,
+  type ShareableTeamEntry,
+} from "@/lib/shareLink";
 import type {
   CapThresholds,
   DraftPick,
@@ -19,6 +27,10 @@ import type {
   TeamWithPayroll,
 } from "@/lib/types";
 import { CourtBanner, TeamCrest } from "@/components/CourtBanner";
+import {
+  MultiTeamTradePanel,
+  type MultiTeamSlot,
+} from "@/components/MultiTeamTradePanel";
 import { RosterPicker } from "@/components/RosterPicker";
 import { SalaryCapBar } from "@/components/SalaryCapBar";
 import {
@@ -35,6 +47,7 @@ export default function HomePage() {
     salary_cap_usd: 140_588_000,
     luxury_tax_usd: 170_814_000,
     first_apron_usd: 178_132_000,
+    second_apron_usd: 188_931_000,
   });
   const [loadingTeams, setLoadingTeams] = useState(true);
 
@@ -58,6 +71,11 @@ export default function HomePage() {
   const [teamBSeconds, setTeamBSeconds] = useState(0);
   const [teamAGoal, setTeamAGoal] = useState("");
   const [teamBGoal, setTeamBGoal] = useState("");
+  const [multiSlots, setMultiSlots] = useState<MultiTeamSlot[]>([]);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const pendingHydrateRef = useRef<{ aIds?: string[]; bIds?: string[] } | null>(
+    null
+  );
 
   // Security Gate
   const [verified, setVerified] = useState(false);
@@ -110,6 +128,80 @@ export default function HomePage() {
         setIsVIP(Boolean(secStatus.vip));
 
         if (teamsData.teams.length >= 2) {
+          const teamByAbbr = new Map(
+            teamsData.teams.map((t) => [t.abbreviation.toUpperCase(), t])
+          );
+          const sharedRaw =
+            typeof window !== "undefined"
+              ? new URLSearchParams(window.location.search).get("t")
+              : null;
+          const decoded = sharedRaw ? decodeShareableTrade(sharedRaw) : null;
+
+          if (decoded && decoded.length === 2) {
+            const tA = teamByAbbr.get(decoded[0].abbr);
+            const tB = teamByAbbr.get(decoded[1].abbr);
+            if (tA && tB && tA.id !== tB.id) {
+              setMode("evaluate");
+              pendingHydrateRef.current = {
+                aIds: decoded[0].players.map((p) => p.id),
+                bIds: decoded[1].players.map((p) => p.id),
+              };
+              setMyTeamId(tA.id);
+              setPartnerTeamId(tB.id);
+              setTeamAFirsts(decoded[0].firsts);
+              setTeamASeconds(decoded[0].seconds);
+              setTeamAGoal(decoded[0].goal);
+              setTeamBFirsts(decoded[1].firsts);
+              setTeamBSeconds(decoded[1].seconds);
+              setTeamBGoal(decoded[1].goal);
+              return;
+            }
+          } else if (decoded && decoded.length >= 3) {
+            const resolved = decoded
+              .map((entry) => ({ entry, team: teamByAbbr.get(entry.abbr) }))
+              .filter(
+                (item): item is { entry: ShareableTeamEntry; team: TeamWithPayroll } =>
+                  Boolean(item.team)
+              );
+            if (resolved.length >= 3) {
+              setMode("evaluate");
+              setMyTeamId(resolved[0].team.id);
+              setPartnerTeamId(resolved[1].team.id);
+              const hydratedSlots: MultiTeamSlot[] = resolved.map(
+                ({ entry, team }, idx) => {
+                  const fallbackDest =
+                    resolved[(idx + 1) % resolved.length].team.id;
+                  const outgoingPlayers: Record<string, number> = {};
+                  for (const p of entry.players) {
+                    const destTeam = p.toAbbr
+                      ? teamByAbbr.get(p.toAbbr)
+                      : undefined;
+                    outgoingPlayers[p.id] =
+                      destTeam && destTeam.id !== team.id
+                        ? destTeam.id
+                        : fallbackDest;
+                  }
+                  const picksDestTeam = entry.picksToAbbr
+                    ? teamByAbbr.get(entry.picksToAbbr)
+                    : undefined;
+                  return {
+                    teamId: team.id,
+                    goal: entry.goal,
+                    outgoingPlayers,
+                    firsts: entry.firsts,
+                    seconds: entry.seconds,
+                    picksToTeamId:
+                      picksDestTeam && picksDestTeam.id !== team.id
+                        ? picksDestTeam.id
+                        : fallbackDest,
+                  };
+                }
+              );
+              setMultiSlots(hydratedSlots);
+              return;
+            }
+          }
+
           const lal =
             teamsData.teams.find((t) => t.abbreviation === "LAL") ||
             teamsData.teams[0];
@@ -135,7 +227,16 @@ export default function HomePage() {
     if (!myTeamId) return;
     setLoadingMyRoster(true);
     setOfferedPlayerId("");
-    setTeamASelectedIds([]);
+    const pendingA = pendingHydrateRef.current?.aIds;
+    if (pendingA) {
+      pendingHydrateRef.current = {
+        ...pendingHydrateRef.current,
+        aIds: undefined,
+      };
+      setTeamASelectedIds(pendingA);
+    } else {
+      setTeamASelectedIds([]);
+    }
     api
       .getTeamPlayers(myTeamId)
       .then((res) => setMyRoster(res.players))
@@ -152,7 +253,16 @@ export default function HomePage() {
     }
     setLoadingPartnerRoster(true);
     setTargetPlayerId("");
-    setTeamBSelectedIds([]);
+    const pendingB = pendingHydrateRef.current?.bIds;
+    if (pendingB) {
+      pendingHydrateRef.current = {
+        ...pendingHydrateRef.current,
+        bIds: undefined,
+      };
+      setTeamBSelectedIds(pendingB);
+    } else {
+      setTeamBSelectedIds([]);
+    }
     api
       .getTeamPlayers(partnerTeamId)
       .then((res) => setPartnerRoster(res.players))
@@ -183,6 +293,172 @@ export default function HomePage() {
         .reduce((acc, p) => acc + p.salary_usd, 0),
     [partnerRoster, teamBSelectedIds]
   );
+
+  const isMultiTeamMode = multiSlots.length >= 3;
+
+  const addTeamToTrade = useCallback(() => {
+    if (teams.length < 3) return;
+    if (multiSlots.length === 0) {
+      if (!myTeamId || !partnerTeamId) return;
+      const thirdTeam = teams.find(
+        (t) => t.id !== myTeamId && t.id !== partnerTeamId
+      );
+      if (!thirdTeam) return;
+
+      const aPlayers: Record<string, number> = {};
+      for (const id of teamASelectedIds) aPlayers[id] = partnerTeamId;
+      const bPlayers: Record<string, number> = {};
+      for (const id of teamBSelectedIds) bPlayers[id] = myTeamId;
+
+      setMultiSlots([
+        {
+          teamId: myTeamId,
+          goal: teamAGoal,
+          outgoingPlayers: aPlayers,
+          firsts: teamAFirsts,
+          seconds: teamASeconds,
+          picksToTeamId: partnerTeamId,
+        },
+        {
+          teamId: partnerTeamId,
+          goal: teamBGoal,
+          outgoingPlayers: bPlayers,
+          firsts: teamBFirsts,
+          seconds: teamBSeconds,
+          picksToTeamId: myTeamId,
+        },
+        {
+          teamId: thirdTeam.id,
+          goal: "",
+          outgoingPlayers: {},
+          firsts: 0,
+          seconds: 0,
+          picksToTeamId: myTeamId,
+        },
+      ]);
+      setEvalResult(null);
+      return;
+    }
+
+    const usedIds = new Set(multiSlots.map((s) => s.teamId));
+    const nextTeam = teams.find((t) => !usedIds.has(t.id));
+    if (!nextTeam) return;
+    setMultiSlots((prev) => [
+      ...prev,
+      {
+        teamId: nextTeam.id,
+        goal: "",
+        outgoingPlayers: {},
+        firsts: 0,
+        seconds: 0,
+        picksToTeamId: prev[0].teamId,
+      },
+    ]);
+  }, [
+    teams,
+    multiSlots,
+    myTeamId,
+    partnerTeamId,
+    teamASelectedIds,
+    teamBSelectedIds,
+    teamAGoal,
+    teamBGoal,
+    teamAFirsts,
+    teamASeconds,
+    teamBFirsts,
+    teamBSeconds,
+  ]);
+
+  const removeTeamFromTrade = useCallback((removeIdx: number) => {
+    setMultiSlots((prev) => {
+      const removed = prev[removeIdx];
+      const next = prev.filter((_, i) => i !== removeIdx);
+      if (next.length <= 2) {
+        // Return cleanly to 2-team mode
+        return [];
+      }
+      return next.map((slot, i) => {
+        const fallbackDest = next[(i + 1) % next.length].teamId;
+        const cleanedPlayers: Record<string, number> = {};
+        for (const [pid, dest] of Object.entries(slot.outgoingPlayers)) {
+          cleanedPlayers[pid] =
+            dest === removed.teamId ? fallbackDest : dest;
+        }
+        return {
+          ...slot,
+          outgoingPlayers: cleanedPlayers,
+          picksToTeamId:
+            slot.picksToTeamId === removed.teamId
+              ? fallbackDest
+              : slot.picksToTeamId,
+        };
+      });
+    });
+    setEvalResult(null);
+  }, []);
+
+  const copyShareLink = useCallback(async () => {
+    const teamById = new Map(teams.map((t) => [t.id, t]));
+    let entries: ShareableTeamEntry[] = [];
+
+    if (multiSlots.length >= 3) {
+      entries = multiSlots.map((slot) => {
+        const team = teamById.get(slot.teamId);
+        const picksDest = teamById.get(slot.picksToTeamId);
+        return {
+          abbr: team?.abbreviation || "",
+          goal: slot.goal,
+          firsts: slot.firsts,
+          seconds: slot.seconds,
+          picksToAbbr: picksDest?.abbreviation,
+          players: Object.entries(slot.outgoingPlayers).map(([id, toId]) => ({
+            id,
+            toAbbr: teamById.get(toId)?.abbreviation,
+          })),
+        };
+      });
+    } else if (myTeam && partnerTeam) {
+      entries = [
+        {
+          abbr: myTeam.abbreviation,
+          goal: teamAGoal,
+          firsts: teamAFirsts,
+          seconds: teamASeconds,
+          players: teamASelectedIds.map((id) => ({ id })),
+        },
+        {
+          abbr: partnerTeam.abbreviation,
+          goal: teamBGoal,
+          firsts: teamBFirsts,
+          seconds: teamBSeconds,
+          players: teamBSelectedIds.map((id) => ({ id })),
+        },
+      ];
+    }
+
+    if (entries.length < 2) return;
+    const shareUrl = buildShareUrl(entries);
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+    } catch {
+      window.history.replaceState(null, "", shareUrl);
+    }
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2500);
+  }, [
+    teams,
+    multiSlots,
+    myTeam,
+    partnerTeam,
+    teamAGoal,
+    teamBGoal,
+    teamAFirsts,
+    teamASeconds,
+    teamBFirsts,
+    teamBSeconds,
+    teamASelectedIds,
+    teamBSelectedIds,
+  ]);
 
   const runAction = useCallback(async () => {
     if (!verified) {
@@ -231,6 +507,58 @@ export default function HomePage() {
           controller.signal
         );
         setDiscoveryResult(res);
+      } else if (multiSlots.length >= 3) {
+        const totalPlayers = multiSlots.reduce(
+          (acc, s) => acc + Object.keys(s.outgoingPlayers).length,
+          0
+        );
+        if (totalPlayers < 2) {
+          throw new Error(
+            "Select at least 2 players across the participating teams to evaluate this multi-team trade."
+          );
+        }
+        const payloadTeams = multiSlots.map((slot, idx) => {
+          const fallbackDest =
+            multiSlots[(idx + 1) % multiSlots.length].teamId;
+          const outgoing_players = Object.entries(slot.outgoingPlayers).map(
+            ([player_id, to_team_id]) => ({
+              player_id,
+              to_team_id: to_team_id || fallbackDest,
+            })
+          );
+          const outgoing_picks: {
+            round: 1 | 2;
+            protection?: string;
+            count: number;
+            to_team_id: number;
+          }[] = [];
+          if (slot.firsts > 0) {
+            outgoing_picks.push({
+              round: 1,
+              protection: "unprotected",
+              count: slot.firsts,
+              to_team_id: slot.picksToTeamId || fallbackDest,
+            });
+          }
+          if (slot.seconds > 0) {
+            outgoing_picks.push({
+              round: 2,
+              count: slot.seconds,
+              to_team_id: slot.picksToTeamId || fallbackDest,
+            });
+          }
+          return {
+            team_id: slot.teamId,
+            goal: slot.goal || undefined,
+            outgoing_players,
+            outgoing_picks,
+          };
+        });
+        const res = await api.evaluateTrade(
+          { teams: payloadTeams },
+          controller.signal
+        );
+        setEvalResult(res);
       } else {
         if (
           !myTeamId ||
@@ -298,6 +626,7 @@ export default function HomePage() {
     teamBSeconds,
     teamAGoal,
     teamBGoal,
+    multiSlots,
   ]);
 
   const otherTeams = useMemo(
@@ -533,9 +862,56 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* MODE 2: HEAD-TO-HEAD TRADE MACHINE */}
-        {mode === "evaluate" && (
+        {/* MODE 2: 2-TEAM & UNLIMITED MULTI-TEAM TRADE MACHINE */}
+        {mode === "evaluate" && isMultiTeamMode && (
+          <MultiTeamTradePanel
+            allTeams={teams}
+            slots={multiSlots}
+            thresholds={thresholds}
+            copiedLink={copiedLink}
+            onChangeSlots={setMultiSlots}
+            onAddTeam={addTeamToTrade}
+            onRemoveTeam={removeTeamFromTrade}
+            onCopyLink={copyShareLink}
+          />
+        )}
+
+        {mode === "evaluate" && !isMultiTeamMode && (
           <div className="space-y-4">
+            {/* Mode 2 Toolbar: Share Trade + Expand to Multi-Team (3 to 30 Teams) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 bg-white px-4 py-2.5 text-xs">
+              <span className="font-semibold text-slate-600">
+                2-team trade desk — add teams for 3 to 30 team blockbusters
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={copyShareLink}
+                  className="inline-flex items-center gap-1.5 border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-arena transition-colors hover:border-nba-blue hover:text-nba-blue"
+                >
+                  {copiedLink ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-nba-green" />
+                      Link copied
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="h-3.5 w-3.5" />
+                      Share trade
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={addTeamToTrade}
+                  className="inline-flex items-center gap-1.5 bg-nba-blue px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-arena"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add 3rd team
+                </button>
+              </div>
+            </div>
+
             {/* Live Visual Trade Matchup Strip */}
             {myTeam && partnerTeam && (teamASelectedIds.length > 0 || teamBSelectedIds.length > 0) && (
               <div className="flex flex-wrap items-center justify-between gap-4 border border-slate-200 bg-white px-4 py-3">
@@ -773,8 +1149,8 @@ export default function HomePage() {
                 <span className="font-semibold text-nba-red">{error}</span>
               ) : (
                 <span>
-                  Salary matching checks 125% + $250K rules automatically before
-                  AI valuation.
+                  Salary matching checks 125% + $250K and Second Apron rules
+                  automatically before AI valuation.
                 </span>
               )}
             </div>

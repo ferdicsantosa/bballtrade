@@ -230,3 +230,54 @@ func TestComputeScoreFromVerdict(t *testing.T) {
 		})
 	}
 }
+
+func TestEvaluateTrade_MultiTeamThreeTeams(t *testing.T) {
+	teamRepo := &mockTeamRepo{teams: map[int]entity.TeamWithPayroll{
+		1: {Team: entity.Team{ID: 1, Abbreviation: "PHX", Name: "Phoenix Suns", TeamDirection: "contender"}, TotalPayrollUSD: 195_000_000},
+		2: {Team: entity.Team{ID: 2, Abbreviation: "HOU", Name: "Houston Rockets", TeamDirection: "playoff"}, TotalPayrollUSD: 150_000_000},
+		3: {Team: entity.Team{ID: 3, Abbreviation: "BKN", Name: "Brooklyn Nets", TeamDirection: "rebuilding"}, TotalPayrollUSD: 120_000_000},
+	}}
+	playerRepo := &mockPlayerRepo{players: []entity.Player{
+		{ID: "p1", TeamID: 1, TeamAbbreviation: "PHX", Name: "Kevin Durant", SalaryUSD: 51_000_000, MarketValue: 90, PotentialTier: "superstar"},
+		{ID: "p2", TeamID: 2, TeamAbbreviation: "HOU", Name: "Jalen Green", SalaryUSD: 33_000_000, MarketValue: 74, PotentialTier: "starter"},
+		{ID: "p3", TeamID: 2, TeamAbbreviation: "HOU", Name: "Dillon Brooks", SalaryUSD: 18_000_000, MarketValue: 62, PotentialTier: "role_player"},
+		{ID: "p4", TeamID: 3, TeamAbbreviation: "BKN", Name: "Cam Johnson", SalaryUSD: 20_000_000, MarketValue: 70, PotentialTier: "starter"},
+	}}
+	capSvc := service.NewSalaryCapService(140_588_000, 170_814_000, 178_132_000, 188_931_000)
+
+	llm := &mockLLM{responseJSON: `{
+		"summary": "Houston lands a superstar while Phoenix and Brooklyn retool.",
+		"team_grades": [
+			{"team_abbr": "PHX", "grade": "B+", "verdict_label": "Solid Value", "rationale": "PHX gets younger wings and cap relief."},
+			{"team_abbr": "HOU", "grade": "A", "verdict_label": "Big Winner", "rationale": "HOU adds an elite scorer for a title push."},
+			{"team_abbr": "BKN", "grade": "B", "verdict_label": "Balanced", "rationale": "BKN collects veteran salary and a pick."}
+		],
+		"balancing": {"team_that_needs_to_add": "none", "recommended_picks": [], "recommended_fillers": [], "explanation": "Clean 3-team balance."},
+		"player_breakdowns": []
+	}`}
+
+	uc := NewUseCase(teamRepo, playerRepo, &mockHistoryRepo{}, capSvc, llm, "gemini-3.5-flash-lite")
+	res, err := uc.EvaluateTrade(context.Background(), dto.EvaluateTradeRequest{
+		Teams: []dto.MultiTeamEntry{
+			{TeamID: 1, Goal: "rebuild_picks", OutgoingPlayers: []dto.MultiTeamOutgoingPlayer{{PlayerID: "p1", ToTeamID: 2}}},
+			{TeamID: 2, Goal: "win_now", OutgoingPlayers: []dto.MultiTeamOutgoingPlayer{{PlayerID: "p2", ToTeamID: 1}, {PlayerID: "p3", ToTeamID: 3}}, OutgoingPicks: []dto.MultiTeamOutgoingPick{{Round: 1, Count: 1, ToTeamID: 1}}},
+			{TeamID: 3, Goal: "clear_cap", OutgoingPlayers: []dto.MultiTeamOutgoingPlayer{{PlayerID: "p4", ToTeamID: 1}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !res.IsMultiTeam || res.Verdict != "multi_team" {
+		t.Fatalf("expected multi_team verdict, got isMulti=%v verdict=%s", res.IsMultiTeam, res.Verdict)
+	}
+	if len(res.TeamGrades) != 3 {
+		t.Fatalf("expected 3 team grades, got %d", len(res.TeamGrades))
+	}
+	if len(res.SalaryCheck.Teams) != 3 {
+		t.Fatalf("expected 3 team salary impacts, got %d", len(res.SalaryCheck.Teams))
+	}
+	// Verify deterministic receives mapping for PHX (Jalen Green + Cam Johnson)
+	if len(res.TeamGrades[0].ReceivesPlayers) != 2 {
+		t.Errorf("expected PHX to receive 2 players, got %v", res.TeamGrades[0].ReceivesPlayers)
+	}
+}

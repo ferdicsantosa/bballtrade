@@ -2,12 +2,14 @@ export type CapStatus =
   | "under_cap"
   | "over_cap"
   | "over_luxury_tax"
-  | "over_first_apron";
+  | "over_first_apron"
+  | "over_second_apron";
 
 export interface CapThresholds {
   salary_cap_usd: number;
   luxury_tax_usd: number;
   first_apron_usd: number;
+  second_apron_usd?: number;
 }
 
 export interface TeamWithPayroll {
@@ -76,6 +78,7 @@ export interface SalaryCheckResult {
   thresholds: CapThresholds;
   team_a: TeamSalaryImpact;
   team_b: TeamSalaryImpact;
+  teams?: TeamSalaryImpact[];
   overall_cap_legal: boolean;
   summary_warnings: string[];
 }
@@ -117,11 +120,27 @@ export interface BalancingAdjustment {
   explanation: string;
 }
 
+export interface MultiTeamGrade {
+  team_id: number;
+  team_abbr: string;
+  team_name: string;
+  grade: string;
+  verdict_label: string;
+  receives_players: string[];
+  receives_picks: string[];
+  sends_players: string[];
+  sends_picks: string[];
+  rationale: string;
+}
+
 export interface EvaluateTradeResponse {
+  is_multi_team?: boolean;
   team_a: TeamWithPayroll;
   team_b: TeamWithPayroll;
   team_a_players: Player[];
   team_b_players: Player[];
+  teams?: TeamWithPayroll[];
+  team_grades?: MultiTeamGrade[];
   salary_check: SalaryCheckResult;
   fairness_score: number;
   verdict: "equal" | "favors_team_a" | "favors_team_b" | string;

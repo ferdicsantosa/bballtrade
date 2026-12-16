@@ -163,17 +163,27 @@ export function DiscoveryResults({ data }: { data: FindTradesResponse }) {
 }
 
 export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
-  const verdictLabel =
-    data.verdict === "equal"
-      ? "Balanced deal"
-      : data.verdict === "favors_team_a"
-      ? `Favors ${data.team_a.abbreviation}`
-      : `Favors ${data.team_b.abbreviation}`;
+  const isMulti = Boolean(data.is_multi_team && data.team_grades?.length);
+  const verdictLabel = isMulti
+    ? `${data.team_grades!.length}-team blockbuster`
+    : data.verdict === "equal"
+    ? "Balanced deal"
+    : data.verdict === "favors_team_a"
+    ? `Favors ${data.team_a.abbreviation}`
+    : `Favors ${data.team_b.abbreviation}`;
 
-  const verdictTone =
-    data.verdict === "equal"
-      ? "bg-nba-green text-white"
-      : "bg-nba-red text-white";
+  const verdictTone = isMulti
+    ? "bg-nba-blue text-white"
+    : data.verdict === "equal"
+    ? "bg-nba-green text-white"
+    : "bg-nba-red text-white";
+
+  const teamColorById = new Map<number, string>();
+  teamColorById.set(data.team_a.id, data.team_a.primary_color);
+  teamColorById.set(data.team_b.id, data.team_b.primary_color);
+  for (const t of data.teams || []) {
+    teamColorById.set(t.id, t.primary_color);
+  }
 
   return (
     <div className="space-y-8">
@@ -181,16 +191,23 @@ export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
       <section className="border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-4 bg-arena px-5 py-4 text-white">
           <div className="flex items-baseline gap-4">
-            <span className="font-display text-4xl font-bold leading-none tabular-nums">
-              {data.fairness_score}
-            </span>
+            {isMulti ? (
+              <span className="font-display text-4xl font-bold leading-none tabular-nums">
+                {data.team_grades!.length}T
+              </span>
+            ) : (
+              <span className="font-display text-4xl font-bold leading-none tabular-nums">
+                {data.fairness_score}
+              </span>
+            )}
             <div>
               <h3 className="font-display text-2xl font-bold leading-none">
-                Trade verdict
+                {isMulti ? "Multi-team trade verdict" : "Trade verdict"}
               </h3>
               <p className="mt-1 text-xs text-white/75">
-                Scale from 0 ({data.team_b.abbreviation}) through 50 (even) to
-                100 ({data.team_a.abbreviation})
+                {isMulti
+                  ? "Individual front-office grades for every team in the deal"
+                  : `Scale from 0 (${data.team_b.abbreviation}) through 50 (even) to 100 (${data.team_a.abbreviation})`}
               </p>
             </div>
           </div>
@@ -203,27 +220,97 @@ export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
         </div>
 
         <div className="space-y-5 p-5">
-          {/* Scoreboard Fairness Track */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600">
-              <span>Favors {data.team_b.abbreviation}</span>
-              <span>Even (50)</span>
-              <span>Favors {data.team_a.abbreviation}</span>
+          {/* Scoreboard Fairness Track (2-team only) */}
+          {!isMulti && (
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-slate-600">
+                <span>Favors {data.team_b.abbreviation}</span>
+                <span>Even (50)</span>
+                <span>Favors {data.team_a.abbreviation}</span>
+              </div>
+              <div className="relative h-3 w-full bg-muted">
+                <div className="absolute left-1/2 top-0 h-full w-[2px] -translate-x-1/2 bg-slate-400" />
+                <div
+                  className="absolute top-1/2 h-5 w-2.5 -translate-x-1/2 -translate-y-1/2 bg-nba-blue ring-2 ring-white transition-all"
+                  style={{
+                    left: `${Math.min(100, Math.max(0, data.fairness_score))}%`,
+                  }}
+                />
+              </div>
             </div>
-            <div className="relative h-3 w-full bg-muted">
-              <div className="absolute left-1/2 top-0 h-full w-[2px] -translate-x-1/2 bg-slate-400" />
-              <div
-                className="absolute top-1/2 h-5 w-2.5 -translate-x-1/2 -translate-y-1/2 bg-nba-blue ring-2 ring-white transition-all"
-                style={{
-                  left: `${Math.min(100, Math.max(0, data.fairness_score))}%`,
-                }}
-              />
-            </div>
-          </div>
+          )}
 
           <p className="max-w-[74ch] text-sm leading-relaxed text-arena">
             {data.summary}
           </p>
+
+          {/* Multi-Team Grade Cards */}
+          {isMulti && data.team_grades && (
+            <div className="grid gap-4 md:grid-cols-2">
+              {data.team_grades.map((tg) => (
+                <div
+                  key={tg.team_id}
+                  className="border border-slate-200 bg-court p-4"
+                >
+                  <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                    <div>
+                      <div className="font-display text-xl font-bold leading-tight text-arena">
+                        {tg.team_abbr}{" "}
+                        <span className="font-sans text-xs font-medium text-slate-500">
+                          {tg.team_name}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-xs font-semibold text-nba-blue">
+                        {tg.verdict_label}
+                      </div>
+                    </div>
+                    <span className="shrink-0 bg-arena px-3 py-1 font-display text-2xl font-bold leading-none text-white">
+                      {tg.grade}
+                    </span>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <div className="mb-1 font-bold text-nba-green">Receives</div>
+                      <ul className="space-y-0.5 text-arena">
+                        {tg.receives_players?.map((p, i) => (
+                          <li key={`rp-${i}`}>{p}</li>
+                        ))}
+                        {tg.receives_picks?.map((pk, i) => (
+                          <li key={`rpk-${i}`} className="font-semibold text-nba-gold">
+                            + {pk}
+                          </li>
+                        ))}
+                        {!tg.receives_players?.length && !tg.receives_picks?.length && (
+                          <li className="text-slate-400">Cap relief</li>
+                        )}
+                      </ul>
+                    </div>
+                    <div className="border-l border-slate-200 pl-3">
+                      <div className="mb-1 font-bold text-nba-red">Sends</div>
+                      <ul className="space-y-0.5 text-arena">
+                        {tg.sends_players?.map((p, i) => (
+                          <li key={`sp-${i}`}>{p}</li>
+                        ))}
+                        {tg.sends_picks?.map((pk, i) => (
+                          <li key={`spk-${i}`} className="font-semibold text-nba-gold">
+                            + {pk}
+                          </li>
+                        ))}
+                        {!tg.sends_players?.length && !tg.sends_picks?.length && (
+                          <li className="text-slate-400">None</li>
+                        )}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <p className="mt-3 border-t border-slate-200 pt-2.5 text-xs leading-relaxed text-slate-700">
+                    {tg.rationale}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
 
           {/* Balancing Adjustments */}
           {data.balancing && (
@@ -271,22 +358,38 @@ export function EvaluationResults({ data }: { data: EvaluateTradeResponse }) {
 
       {/* Deterministic Salary Cap Impact */}
       <section className="grid gap-4 md:grid-cols-2">
-        <SalaryCapBar
-          teamAbbr={data.team_a.abbreviation}
-          teamColor={data.team_a.primary_color}
-          currentPayroll={data.salary_check.team_a.current_payroll_usd}
-          postTradePayroll={data.salary_check.team_a.post_trade_payroll_usd}
-          thresholds={data.salary_check.thresholds}
-          warnings={data.salary_check.team_a.warnings}
-        />
-        <SalaryCapBar
-          teamAbbr={data.team_b.abbreviation}
-          teamColor={data.team_b.primary_color}
-          currentPayroll={data.salary_check.team_b.current_payroll_usd}
-          postTradePayroll={data.salary_check.team_b.post_trade_payroll_usd}
-          thresholds={data.salary_check.thresholds}
-          warnings={data.salary_check.team_b.warnings}
-        />
+        {data.salary_check.teams && data.salary_check.teams.length > 0 ? (
+          data.salary_check.teams.map((imp) => (
+            <SalaryCapBar
+              key={imp.team_id}
+              teamAbbr={imp.team_abbreviation}
+              teamColor={teamColorById.get(imp.team_id) || "#1D428A"}
+              currentPayroll={imp.current_payroll_usd}
+              postTradePayroll={imp.post_trade_payroll_usd}
+              thresholds={data.salary_check.thresholds}
+              warnings={imp.warnings}
+            />
+          ))
+        ) : (
+          <>
+            <SalaryCapBar
+              teamAbbr={data.team_a.abbreviation}
+              teamColor={data.team_a.primary_color}
+              currentPayroll={data.salary_check.team_a.current_payroll_usd}
+              postTradePayroll={data.salary_check.team_a.post_trade_payroll_usd}
+              thresholds={data.salary_check.thresholds}
+              warnings={data.salary_check.team_a.warnings}
+            />
+            <SalaryCapBar
+              teamAbbr={data.team_b.abbreviation}
+              teamColor={data.team_b.primary_color}
+              currentPayroll={data.salary_check.team_b.current_payroll_usd}
+              postTradePayroll={data.salary_check.team_b.post_trade_payroll_usd}
+              thresholds={data.salary_check.thresholds}
+              warnings={data.salary_check.team_b.warnings}
+            />
+          </>
+        )}
       </section>
 
       {/* Player Contract & Value Grades */}

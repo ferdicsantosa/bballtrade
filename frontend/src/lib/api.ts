@@ -113,16 +113,30 @@ export const api = {
     }),
 
   evaluateTrade: (
-    body: {
-      team_a_id: number;
-      team_a_player_ids: string[];
-      team_a_picks: DraftPick[];
-      team_a_goal?: string;
-      team_b_id: number;
-      team_b_player_ids: string[];
-      team_b_picks: DraftPick[];
-      team_b_goal?: string;
-    },
+    body:
+      | {
+          team_a_id: number;
+          team_a_player_ids: string[];
+          team_a_picks: DraftPick[];
+          team_a_goal?: string;
+          team_b_id: number;
+          team_b_player_ids: string[];
+          team_b_picks: DraftPick[];
+          team_b_goal?: string;
+        }
+      | {
+          teams: {
+            team_id: number;
+            goal?: string;
+            outgoing_players: { player_id: string; to_team_id: number }[];
+            outgoing_picks?: {
+              round: 1 | 2;
+              protection?: string;
+              count: number;
+              to_team_id: number;
+            }[];
+          }[];
+        },
     signal?: AbortSignal
   ) =>
     request<EvaluateTradeResponse>("/v1/trades/evaluate", {

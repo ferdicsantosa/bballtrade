@@ -356,8 +356,40 @@ Return JSON with this exact schema:
 	return res, nil
 }
 
-// EvaluateTrade implements Mode 2: Head-to-Head Trade Evaluator with deterministic cap math + AI balancing.
+// EvaluateTrade implements Mode 2: 2-Team & Unlimited Multi-Team Trade Evaluator with deterministic cap math + AI balancing.
 func (uc *UseCase) EvaluateTrade(ctx context.Context, req dto.EvaluateTradeRequest) (*dto.EvaluateTradeResponse, error) {
+	if len(req.Teams) >= 3 {
+		return uc.evaluateMultiTeamTrade(ctx, req.Teams)
+	}
+	if len(req.Teams) == 2 {
+		tA, tB := req.Teams[0], req.Teams[1]
+		req.TeamAID = tA.TeamID
+		req.TeamAGoal = tA.Goal
+		req.TeamAPlayerIDs = make([]string, 0, len(tA.OutgoingPlayers))
+		for _, op := range tA.OutgoingPlayers {
+			req.TeamAPlayerIDs = append(req.TeamAPlayerIDs, op.PlayerID)
+		}
+		req.TeamAPicks = make([]entity.DraftPick, 0, len(tA.OutgoingPicks))
+		for _, pk := range tA.OutgoingPicks {
+			if pk.Count > 0 {
+				req.TeamAPicks = append(req.TeamAPicks, entity.DraftPick{Round: pk.Round, Protection: pk.Protection, Count: pk.Count})
+			}
+		}
+
+		req.TeamBID = tB.TeamID
+		req.TeamBGoal = tB.Goal
+		req.TeamBPlayerIDs = make([]string, 0, len(tB.OutgoingPlayers))
+		for _, op := range tB.OutgoingPlayers {
+			req.TeamBPlayerIDs = append(req.TeamBPlayerIDs, op.PlayerID)
+		}
+		req.TeamBPicks = make([]entity.DraftPick, 0, len(tB.OutgoingPicks))
+		for _, pk := range tB.OutgoingPicks {
+			if pk.Count > 0 {
+				req.TeamBPicks = append(req.TeamBPicks, entity.DraftPick{Round: pk.Round, Protection: pk.Protection, Count: pk.Count})
+			}
+		}
+	}
+
 	if req.TeamAID <= 0 || req.TeamBID <= 0 || req.TeamAID == req.TeamBID {
 		return nil, fmt.Errorf("two distinct team IDs are required")
 	}

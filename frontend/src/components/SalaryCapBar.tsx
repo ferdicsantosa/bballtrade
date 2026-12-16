@@ -15,7 +15,11 @@ interface SalaryCapBarProps {
   compact?: boolean;
 }
 
+const DEFAULT_SECOND_APRON = 188_931_000;
+
 function classify(payroll: number, t: CapThresholds): CapStatus {
+  const secondApron = t.second_apron_usd || DEFAULT_SECOND_APRON;
+  if (payroll >= secondApron) return "over_second_apron";
   if (payroll >= t.first_apron_usd) return "over_first_apron";
   if (payroll >= t.luxury_tax_usd) return "over_luxury_tax";
   if (payroll >= t.salary_cap_usd) return "over_cap";
@@ -46,6 +50,11 @@ const STATUS_META: Record<
     textClass: "text-nba-red",
     barClass: "bg-nba-red",
   },
+  over_second_apron: {
+    label: "Over second apron",
+    textClass: "text-nba-red",
+    barClass: "bg-nba-red",
+  },
 };
 
 export function SalaryCapBar({
@@ -57,11 +66,9 @@ export function SalaryCapBar({
   warnings,
   compact = false,
 }: SalaryCapBarProps) {
+  const secondApron = thresholds.second_apron_usd || DEFAULT_SECOND_APRON;
   const displayPayroll = postTradePayroll ?? currentPayroll;
-  const maxScale = Math.max(
-    thresholds.first_apron_usd * 1.25,
-    displayPayroll * 1.05
-  );
+  const maxScale = Math.max(secondApron * 1.2, displayPayroll * 1.05);
   const pct = (v: number) => Math.min(100, Math.max(0, (v / maxScale) * 100));
 
   const status = classify(displayPayroll, thresholds);
@@ -128,13 +135,19 @@ export function SalaryCapBar({
           className="absolute top-[-3px] h-3.5 w-[2px] bg-nba-red"
           style={{ left: `${pct(thresholds.first_apron_usd)}%` }}
         />
+        <div
+          title={`Second apron: ${formatMoney(secondApron)}`}
+          className="absolute top-[-3px] h-3.5 w-[2px] bg-arena"
+          style={{ left: `${pct(secondApron)}%` }}
+        />
       </div>
 
       {!compact && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 tabular-nums">
           <span>Cap {formatMoney(thresholds.salary_cap_usd)}</span>
-          <span>Luxury tax {formatMoney(thresholds.luxury_tax_usd)}</span>
-          <span>First apron {formatMoney(thresholds.first_apron_usd)}</span>
+          <span>Tax {formatMoney(thresholds.luxury_tax_usd)}</span>
+          <span>1st apron {formatMoney(thresholds.first_apron_usd)}</span>
+          <span>2nd apron {formatMoney(secondApron)}</span>
         </div>
       )}
 

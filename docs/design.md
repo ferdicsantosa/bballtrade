@@ -147,12 +147,16 @@ Before calling Gemini, the backend computes exact numbers in Go (never trusting 
   - `SALARY_CAP_USD = 140_588_000` (~\$140.6M)
   - `LUXURY_TAX_USD = 170_814_000` (~\$170.8M)
   - `FIRST_APRON_USD = 178_132_000` (~\$178.1M)
-- **Per-Team Calculations**:
+  - `SECOND_APRON_USD = 188_931_000` (~\$188.9M)
+- **Per-Team Calculations** (supports **2 to 30 unique NBA teams** via `EvaluateMultiTeamTrade`, with `EvaluateTrade` as a 2-team wrapper):
   - `current_payroll` = sum of `salary_usd` for all players on the team in PostgreSQL.
   - `post_trade_payroll` = `current_payroll - outgoing_salary + incoming_salary`.
-  - **Cap Status**: `under_cap`, `over_cap`, `over_luxury_tax`, or `over_first_apron`.
-  - **Simplified Matching Rule**: If `post_trade_payroll > SALARY_CAP_USD`, check `incoming_salary <= (outgoing_salary * 1.25) + 250_000`.
-  - **Warnings Array**: Emits human-readable warnings (e.g., `"LAL exceeds the Luxury Tax ($170.8M) after this trade"` or `"Incoming salary ($42.0M) exceeds 125% + $250K of outgoing salary ($30.0M); add ~$3.4M in filler salary"`).
+  - **Cap Status**: `under_cap`, `over_cap`, `over_luxury_tax`, `over_first_apron`, or `over_second_apron`.
+  - **Standard Over-Cap Matching Rule**: If `post_trade_payroll > SALARY_CAP_USD` and not above Second Apron, check `incoming_salary <= (outgoing_salary * 1.25) + 250_000`.
+  - **Second Apron Rules** (if `current_payroll > SECOND_APRON_USD` or `post_trade_payroll > SECOND_APRON_USD`):
+    1. **100% Matching**: `incoming_salary <= outgoing_salary` (no 125% + \$250K cushion; exact dollar-for-dollar ceiling).
+    2. **No Salary Aggregation**: If the team sends 2+ players, no single incoming player's salary may exceed the largest single outgoing player's salary (prevents combining multiple contracts to acquire a larger contract).
+  - **Warnings Array**: Emits human-readable warnings for cap/tax/apron crossings, matching violations, exact filler salary gaps, and Second Apron aggregation violations.
 
 ---
 
@@ -162,16 +166,22 @@ Before calling Gemini, the backend computes exact numbers in Go (never trusting 
 ```env
 LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
 LLM_API_KEY=<GEMINI_API_KEY>
-LLM_DEFAULT_MODEL=gemini-2.5-flash
+LLM_DEFAULT_MODEL=gemini-3.5-flash-lite
+LLM_FALLBACK_MODEL=gemini-3.5-flash-lite
 ```
 
-### How Prompts & Structured Outputs Work
-- The Go client (`internal/infrastructure/llm/openai/client.go`) calls `POST {LLM_BASE_URL}/chat/completions` with `response_format: { "type": "json_object" }` (or standard JSON schema instructions) so Gemini always returns valid, strongly typed JSON that unmarshals into Go DTOs.
+### How Prompts, Failover & Deterministic Guardrails Work
+- The Go client (`internal/infrastructure/llm/openai/client.go`) calls `POST {LLM_BASE_URL}/chat/completions` with `response_format: { "type": "json_object" }`, 25s per-attempt timeout, and automatic failover to `LLM_FALLBACK_MODEL`.
+- **In-memory 2h trade result cache** & cached `historical_trades` avoid redundant LLM calls.
+- **Deterministic Guardrails in Go**:
+  - `filterConflictingComps` removes historical comps involving any currently traded player so the model never confuses past real trades with the simulated trade.
+  - `computeScoreFromVerdict` derives the 2-team `0..100` score deterministically from `favored_team` + `advantage_margin` so lightweight models cannot invert the scale.
+  - `suggestCapFillers` automatically suggests real bench contracts if a trade is cap-illegal and the LLM omitted fillers.
 - **Context injected per request**:
-  1. **System Prompt**: NBA Front Office GM persona with clear valuation rubric (contract efficiency, age/potential curve, current production, team direction, draft pick valuation: unprotected 1st > protected 1st > 2nd round picks).
-  2. **Deterministic Salary Report**: Pre-calculated team payrolls, cap warnings, and exact salary gap (if any) from `salary_cap.go`.
-  3. **Roster Context**: Relevant players from PostgreSQL (for Mode 1a/1b, filtered to realistic salary/value candidates so prompts stay fast and token-efficient).
-  4. **Historical Trade Comps**: 4–6 relevant rows fetched from `historical_trades` matching the headline player's `potential_tier`.
+  1. **System Prompt**: NBA Front Office GM persona weighing contract efficiency, cap-space relief & expiring contracts for rebuilding/cap-clearing teams, age/potential curve, production, team goals, and draft picks.
+  2. **Deterministic Salary Report**: Pre-calculated team payrolls, cap/apron warnings, Second Apron checks, and exact salary gaps from `salary_cap.go`.
+  3. **Roster Context**: Relevant players from PostgreSQL (for 4+ team trades, bench filler candidates are only injected for teams with `FillerNeededUSD > 0`, keeping even a 7-team trade under ~2,000 input tokens).
+  4. **Historical Trade Comps**: 4–6 non-conflicting rows from `historical_trades` (27 curated NBA deals).
 
 ---
 
@@ -230,7 +240,22 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 | `POST` | `/v1/trades/find-by-target` | Verified Cookie + AI Rate Limit | **Mode 1a**: `{ my_team_id, target_team_id, target_player_id }` → returns 2–3 AI trade packages from `my_team` + picks + salary checks |
 | `POST` | `/v1/trades/find-by-offer` | Verified Cookie + AI Rate Limit | **Mode 1b**: `{ my_team_id, offered_player_id, target_team_id? }` → returns 2–3 AI return packages (or best-fit teams if `target_team_id` omitted) |
-| `POST` | `/v1/trades/evaluate` | Verified Cookie + AI Rate Limit | **Mode 2**: `{ team_a_id, team_a_player_ids[], team_a_picks[], team_b_id, team_b_player_ids[], team_b_picks[] }` → returns salary cap report + AI fairness score, verdict, suggested filler players / draft picks, and historical comps |
+| `POST` | `/v1/trades/evaluate` | Verified Cookie + AI Rate Limit | **Mode 2 (2-Team & Unlimited Multi-Team)**: Supports legacy 2-team payload (`team_a_id`, `team_b_id`, `team_a_goal`, `team_b_goal`, …) **and** N-team payload (`teams: [{ team_id, goal, outgoing_players: [{ player_id, to_team_id }], outgoing_picks: [{ round, year, to_team_id }] }]`, `2 <= len(teams) <= 30`). Returns deterministic per-team salary/apron checks + 2-team fairness score or N-team `team_grades[]` (`A+`–`F`), balancing adjustments, player grades, and historical comps. |
+
+---
+
+## 7.5 Compact Stateless Shareable Trade Links (v2)
+- Zero database writes and zero paid URL-shortener dependencies (preserves the 100% read-only public DB API).
+- Encodes Mode 2 state into a compact `?t=` query parameter (e.g., `?t=GSW:3975,4066320:0-1:w|UTA:4066336:0-0:c`, ~70–120 chars; for 3–4 teams, appends `>DEST` per player/pick when non-default).
+- Goal short codes: `a` (Auto), `w` (`win_now`), `r` (`rebuild_picks`), `c` (`clear_cap`).
+- On page load, `frontend/src/lib/shareLink.ts` parses `?t=`, switches to Mode 2, selects teams/rosters/picks/goals automatically, and strips invalid tokens gracefully.
+
+---
+
+## 7.6 CI & Production Observability (v2)
+- **GitHub Actions CI (`.github/workflows/ci.yml`)**: Runs on push/PR to `main` — Go job (`go vet ./... && go test -race -count=1 ./...`) and Frontend job (`npm ci && npm run build`). No scheduled roster sync cron.
+- **Structured Cloud Logging**: Go `log/slog` JSON handler maps `level` → `severity` (`WARN` → `WARNING`) and `msg` → `message`, paired with `middleware.RequestLogger` and actionable Turnstile/Trade error logs for Google Cloud Logging.
+- **Production Stack**: Frontend on **Vercel**, Go API on **Google Cloud Run (`us-central1`)**, PostgreSQL 16 on **Neon**.
 
 ---
 

@@ -80,9 +80,10 @@ func (d DatabaseConfig) DSN() string {
 }
 
 type SalaryCapConfig struct {
-	SalaryCapUSD  int64
-	LuxuryTaxUSD  int64
-	FirstApronUSD int64
+	SalaryCapUSD   int64
+	LuxuryTaxUSD   int64
+	FirstApronUSD  int64
+	SecondApronUSD int64
 }
 
 type LLMConfig struct {
@@ -136,9 +137,10 @@ func Load() *Config {
 			ConnMaxIdleTime: getDuration("DB_CONN_MAX_IDLE_TIME", 5*time.Minute),
 		},
 		SalaryCap: SalaryCapConfig{
-			SalaryCapUSD:  getInt64("SALARY_CAP_USD", 140_588_000),
-			LuxuryTaxUSD:  getInt64("LUXURY_TAX_USD", 170_814_000),
-			FirstApronUSD: getInt64("FIRST_APRON_USD", 178_132_000),
+			SalaryCapUSD:   getInt64("SALARY_CAP_USD", 140_588_000),
+			LuxuryTaxUSD:   getInt64("LUXURY_TAX_USD", 170_814_000),
+			FirstApronUSD:  getInt64("FIRST_APRON_USD", 178_132_000),
+			SecondApronUSD: getInt64("SECOND_APRON_USD", 188_931_000),
 		},
 		LLM: LLMConfig{
 			BaseURL:       getEnv("LLM_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),

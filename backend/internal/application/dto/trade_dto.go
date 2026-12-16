@@ -43,7 +43,26 @@ type FindTradesResponse struct {
 	HistoricalComps []entity.HistoricalTrade `json:"historical_comps"`
 }
 
-// --- Mode 2: Head-to-Head Trade Evaluator ---
+// --- Mode 2: Head-to-Head & Unlimited Multi-Team Trade Evaluator ---
+
+type MultiTeamOutgoingPlayer struct {
+	PlayerID string `json:"player_id"`
+	ToTeamID int    `json:"to_team_id"`
+}
+
+type MultiTeamOutgoingPick struct {
+	Round      int    `json:"round"`
+	Protection string `json:"protection,omitempty"`
+	Count      int    `json:"count"`
+	ToTeamID   int    `json:"to_team_id"`
+}
+
+type MultiTeamEntry struct {
+	TeamID          int                       `json:"team_id"`
+	Goal            string                    `json:"goal,omitempty"` // "", "win_now", "rebuild_picks", "clear_cap"
+	OutgoingPlayers []MultiTeamOutgoingPlayer `json:"outgoing_players"`
+	OutgoingPicks   []MultiTeamOutgoingPick   `json:"outgoing_picks,omitempty"`
+}
 
 type EvaluateTradeRequest struct {
 	TeamAID        int                `json:"team_a_id"`
@@ -54,6 +73,20 @@ type EvaluateTradeRequest struct {
 	TeamBPlayerIDs []string           `json:"team_b_player_ids"`
 	TeamBPicks     []entity.DraftPick `json:"team_b_picks,omitempty"`
 	TeamBGoal      string             `json:"team_b_goal,omitempty"` // "", "win_now", "rebuild_picks", "clear_cap"
+	Teams          []MultiTeamEntry   `json:"teams,omitempty"`       // Optional N-team trade payload (2 to 30 unique teams)
+}
+
+type MultiTeamGrade struct {
+	TeamID          int      `json:"team_id"`
+	TeamAbbr        string   `json:"team_abbr"`
+	TeamName        string   `json:"team_name"`
+	Grade           string   `json:"grade"`         // e.g. "A", "B+", "C-"
+	VerdictLabel    string   `json:"verdict_label"` // e.g. "Big Winner", "Solid Value", "Overpay"
+	ReceivesPlayers []string `json:"receives_players"`
+	ReceivesPicks   []string `json:"receives_picks"`
+	SendsPlayers    []string `json:"sends_players"`
+	SendsPicks      []string `json:"sends_picks"`
+	Rationale       string   `json:"rationale"`
 }
 
 type PlayerValueBreakdown struct {
@@ -71,13 +104,16 @@ type BalancingAdjustment struct {
 }
 
 type EvaluateTradeResponse struct {
+	IsMultiTeam      bool                     `json:"is_multi_team,omitempty"`
 	TeamA            entity.TeamWithPayroll   `json:"team_a"`
 	TeamB            entity.TeamWithPayroll   `json:"team_b"`
 	TeamAPlayers     []entity.Player          `json:"team_a_players"`
 	TeamBPlayers     []entity.Player          `json:"team_b_players"`
+	Teams            []entity.TeamWithPayroll `json:"teams,omitempty"`
+	TeamGrades       []MultiTeamGrade         `json:"team_grades,omitempty"`
 	SalaryCheck      entity.SalaryCheckResult `json:"salary_check"`
 	FairnessScore    int                      `json:"fairness_score"` // 0 (heavily favors B) -> 50 (equal) -> 100 (heavily favors A)
-	Verdict          string                   `json:"verdict"`        // "equal", "favors_team_a", "favors_team_b"
+	Verdict          string                   `json:"verdict"`        // "equal", "favors_team_a", "favors_team_b", or "multi_team"
 	Summary          string                   `json:"summary"`
 	Balancing        BalancingAdjustment      `json:"balancing"`
 	PlayerBreakdowns []PlayerValueBreakdown   `json:"player_breakdowns"`

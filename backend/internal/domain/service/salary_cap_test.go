@@ -45,7 +45,7 @@ func TestEvaluateTrade_OverCapValidMatch(t *testing.T) {
 
 	teamA := entity.TeamWithPayroll{
 		Team:            entity.Team{ID: 1, Abbreviation: "BOS"},
-		TotalPayrollUSD: 185_000_000,
+		TotalPayrollUSD: 180_000_000,
 	}
 	teamB := entity.TeamWithPayroll{
 		Team:            entity.Team{ID: 2, Abbreviation: "NYK"},
@@ -76,7 +76,7 @@ func TestEvaluateTrade_OverCapInvalidMatchCalculatesFillerGap(t *testing.T) {
 
 	teamA := entity.TeamWithPayroll{
 		Team:            entity.Team{ID: 1, Abbreviation: "LAL"},
-		TotalPayrollUSD: 172_000_000,
+		TotalPayrollUSD: 155_000_000,
 	}
 	teamB := entity.TeamWithPayroll{
 		Team:            entity.Team{ID: 2, Abbreviation: "WAS"},
@@ -103,5 +103,97 @@ func TestEvaluateTrade_OverCapInvalidMatchCalculatesFillerGap(t *testing.T) {
 	}
 	if res.TeamA.FillerNeededUSD != 11_800_000 {
 		t.Errorf("expected filler needed 11,800,000, got %d", res.TeamA.FillerNeededUSD)
+	}
+}
+
+func TestEvaluateTrade_SecondApron100PercentRule(t *testing.T) {
+	svc := newTestCapService()
+
+	teamA := entity.TeamWithPayroll{
+		Team:            entity.Team{ID: 1, Abbreviation: "PHX"},
+		TotalPayrollUSD: 205_000_000, // Over Second Apron ($188.93M)
+	}
+	teamB := entity.TeamWithPayroll{
+		Team:            entity.Team{ID: 2, Abbreviation: "CHA"},
+		TotalPayrollUSD: 130_000_000,
+	}
+
+	// PHX sends $20M, receives $21M -> would be legal under 125% rule, but ILLEGAL under Second Apron 100% rule.
+	res := svc.EvaluateTrade(
+		teamA,
+		[]entity.Player{{Name: "Wing A", SalaryUSD: 20_000_000}},
+		teamB,
+		[]entity.Player{{Name: "Wing B", SalaryUSD: 21_000_000}},
+	)
+	if res.OverallCapLegal || res.TeamA.SalaryMatchValid {
+		t.Fatalf("expected Second Apron 100%% violation for PHX")
+	}
+	if res.TeamA.FillerNeededUSD != 1_000_000 {
+		t.Errorf("expected exact $1M filler needed under Second Apron, got %d", res.TeamA.FillerNeededUSD)
+	}
+	if res.TeamA.PostTradeCapStatus != entity.CapStatusOverSecondApron {
+		t.Errorf("expected over_second_apron, got %s", res.TeamA.PostTradeCapStatus)
+	}
+}
+
+func TestEvaluateTrade_SecondApronNoAggregationRule(t *testing.T) {
+	svc := newTestCapService()
+
+	teamA := entity.TeamWithPayroll{
+		Team:            entity.Team{ID: 1, Abbreviation: "BOS"},
+		TotalPayrollUSD: 200_000_000, // Over Second Apron
+	}
+	teamB := entity.TeamWithPayroll{
+		Team:            entity.Team{ID: 2, Abbreviation: "UTA"},
+		TotalPayrollUSD: 130_000_000,
+	}
+
+	// BOS sends two contracts ($18M + $12M = $30M) for one $28M player.
+	// Total outgoing ($30M) >= incoming ($28M), but aggregating 2 contracts to acquire $28M (> $18M max single) is ILLEGAL.
+	res := svc.EvaluateTrade(
+		teamA,
+		[]entity.Player{
+			{Name: "Player 1", SalaryUSD: 18_000_000},
+			{Name: "Player 2", SalaryUSD: 12_000_000},
+		},
+		teamB,
+		[]entity.Player{{Name: "Star", SalaryUSD: 28_000_000}},
+	)
+	if res.OverallCapLegal || res.TeamA.SalaryMatchValid {
+		t.Fatalf("expected Second Apron aggregation violation for BOS")
+	}
+}
+
+func TestEvaluateMultiTeamTrade_FourTeams(t *testing.T) {
+	svc := newTestCapService()
+
+	res := svc.EvaluateMultiTeamTrade([]TeamTradeSide{
+		{
+			Team:     entity.TeamWithPayroll{Team: entity.Team{ID: 1, Abbreviation: "PHX"}, TotalPayrollUSD: 200_000_000},
+			Outgoing: []entity.Player{{Name: "Star", SalaryUSD: 50_000_000}},
+			Incoming: []entity.Player{{Name: "Guard", SalaryUSD: 32_000_000}, {Name: "Wing", SalaryUSD: 15_000_000}},
+		},
+		{
+			Team:     entity.TeamWithPayroll{Team: entity.Team{ID: 2, Abbreviation: "HOU"}, TotalPayrollUSD: 155_000_000},
+			Outgoing: []entity.Player{{Name: "Guard", SalaryUSD: 32_000_000}, {Name: "Wing", SalaryUSD: 15_000_000}},
+			Incoming: []entity.Player{{Name: "Star", SalaryUSD: 50_000_000}},
+		},
+		{
+			Team:     entity.TeamWithPayroll{Team: entity.Team{ID: 3, Abbreviation: "BKN"}, TotalPayrollUSD: 120_000_000},
+			Outgoing: []entity.Player{{Name: "Vet", SalaryUSD: 6_000_000}},
+			Incoming: []entity.Player{{Name: "Big", SalaryUSD: 12_000_000}},
+		},
+		{
+			Team:     entity.TeamWithPayroll{Team: entity.Team{ID: 4, Abbreviation: "ATL"}, TotalPayrollUSD: 165_000_000},
+			Outgoing: []entity.Player{{Name: "Big", SalaryUSD: 12_000_000}},
+			Incoming: []entity.Player{{Name: "Vet", SalaryUSD: 6_000_000}},
+		},
+	})
+
+	if len(res.Teams) != 4 {
+		t.Fatalf("expected 4 team impacts, got %d", len(res.Teams))
+	}
+	if !res.OverallCapLegal {
+		t.Fatalf("expected 4-team trade to be cap-legal, warnings=%v", res.SummaryWarnings)
 	}
 }

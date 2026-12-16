@@ -8,22 +8,37 @@ import (
 )
 
 const (
-	// Simplified NBA salary matching: incoming <= 125% of outgoing + $250,000 when over the salary cap.
+	// Standard over-cap NBA salary matching: incoming <= 125% of outgoing + $250,000.
 	salaryMatchMultiplier = 1.25
 	salaryMatchBufferUSD  = int64(250_000)
+
+	// Default NBA Second Apron threshold when omitted by legacy callers.
+	defaultSecondApronUSD = int64(188_931_000)
 )
 
-// SalaryCapService performs deterministic NBA payroll, cap-threshold, and salary-matching calculations.
+// TeamTradeSide describes one participating team's outgoing and incoming players in an N-team trade.
+type TeamTradeSide struct {
+	Team     entity.TeamWithPayroll
+	Outgoing []entity.Player
+	Incoming []entity.Player
+}
+
+// SalaryCapService performs deterministic NBA payroll, cap-threshold, Second Apron, and salary-matching calculations.
 type SalaryCapService struct {
 	thresholds entity.CapThresholds
 }
 
-func NewSalaryCapService(salaryCapUSD, luxuryTaxUSD, firstApronUSD int64) *SalaryCapService {
+func NewSalaryCapService(salaryCapUSD, luxuryTaxUSD, firstApronUSD int64, secondApronUSD ...int64) *SalaryCapService {
+	secondApron := defaultSecondApronUSD
+	if len(secondApronUSD) > 0 && secondApronUSD[0] > 0 {
+		secondApron = secondApronUSD[0]
+	}
 	return &SalaryCapService{
 		thresholds: entity.CapThresholds{
-			SalaryCapUSD:  salaryCapUSD,
-			LuxuryTaxUSD:  luxuryTaxUSD,
-			FirstApronUSD: firstApronUSD,
+			SalaryCapUSD:   salaryCapUSD,
+			LuxuryTaxUSD:   luxuryTaxUSD,
+			FirstApronUSD:  firstApronUSD,
+			SecondApronUSD: secondApron,
 		},
 	}
 }
@@ -32,9 +47,11 @@ func (s *SalaryCapService) Thresholds() entity.CapThresholds {
 	return s.thresholds
 }
 
-// ClassifyPayroll returns the team's CapStatus relative to common NBA thresholds.
+// ClassifyPayroll returns the team's CapStatus relative to NBA salary cap and apron thresholds.
 func (s *SalaryCapService) ClassifyPayroll(payrollUSD int64) entity.CapStatus {
 	switch {
+	case s.thresholds.SecondApronUSD > 0 && payrollUSD >= s.thresholds.SecondApronUSD:
+		return entity.CapStatusOverSecondApron
 	case payrollUSD >= s.thresholds.FirstApronUSD:
 		return entity.CapStatusOverFirstApron
 	case payrollUSD >= s.thresholds.LuxuryTaxUSD:
@@ -50,9 +67,14 @@ func (s *SalaryCapService) ClassifyPayroll(payrollUSD int64) entity.CapStatus {
 func (s *SalaryCapService) TeamCapWarnings(teamAbbr string, payrollUSD int64) []string {
 	var warnings []string
 	switch s.ClassifyPayroll(payrollUSD) {
+	case entity.CapStatusOverSecondApron:
+		warnings = append(warnings, fmt.Sprintf(
+			"%s payroll (%s) is over the Second Apron (%s) — 100%% salary matching and no salary aggregation apply.",
+			teamAbbr, formatMillions(payrollUSD), formatMillions(s.thresholds.SecondApronUSD),
+		))
 	case entity.CapStatusOverFirstApron:
 		warnings = append(warnings, fmt.Sprintf(
-			"%s payroll (%s) is over the First Apron (%s) — stricter trade aggregation rules apply in the real NBA CBA.",
+			"%s payroll (%s) is over the First Apron (%s) — stricter trade rules apply in the real NBA CBA.",
 			teamAbbr, formatMillions(payrollUSD), formatMillions(s.thresholds.FirstApronUSD),
 		))
 	case entity.CapStatusOverLuxuryTax:
@@ -69,40 +91,62 @@ func (s *SalaryCapService) TeamCapWarnings(teamAbbr string, payrollUSD int64) []
 	return warnings
 }
 
-// EvaluateTrade computes exact payroll impact and simplified salary-matching legality for a 2-team trade.
+// EvaluateTrade computes exact payroll impact and salary-matching legality for a 2-team trade.
 func (s *SalaryCapService) EvaluateTrade(
 	teamA entity.TeamWithPayroll,
 	teamAOutgoing []entity.Player,
 	teamB entity.TeamWithPayroll,
 	teamBOutgoing []entity.Player,
 ) entity.SalaryCheckResult {
-	outA := sumSalaries(teamAOutgoing)
-	outB := sumSalaries(teamBOutgoing)
+	return s.EvaluateMultiTeamTrade([]TeamTradeSide{
+		{Team: teamA, Outgoing: teamAOutgoing, Incoming: teamBOutgoing},
+		{Team: teamB, Outgoing: teamBOutgoing, Incoming: teamAOutgoing},
+	})
+}
 
-	impactA := s.evaluateTeamSide(teamA, outA, outB)
-	impactB := s.evaluateTeamSide(teamB, outB, outA)
+// EvaluateMultiTeamTrade computes deterministic salary matching and CBA apron checks for 2 to 30 teams.
+func (s *SalaryCapService) EvaluateMultiTeamTrade(sides []TeamTradeSide) entity.SalaryCheckResult {
+	impacts := make([]entity.TeamSalaryImpact, 0, len(sides))
+	overallLegal := true
+	var summary []string
 
-	summary := make([]string, 0, len(impactA.Warnings)+len(impactB.Warnings))
-	summary = append(summary, impactA.Warnings...)
-	summary = append(summary, impactB.Warnings...)
+	for _, side := range sides {
+		impact := s.evaluateTeamSide(side.Team, side.Outgoing, side.Incoming)
+		if !impact.SalaryMatchValid {
+			overallLegal = false
+		}
+		impacts = append(impacts, impact)
+		summary = append(summary, impact.Warnings...)
+	}
 
-	return entity.SalaryCheckResult{
+	res := entity.SalaryCheckResult{
 		Thresholds:      s.thresholds,
-		TeamA:           impactA,
-		TeamB:           impactB,
-		OverallCapLegal: impactA.SalaryMatchValid && impactB.SalaryMatchValid,
+		Teams:           impacts,
+		OverallCapLegal: overallLegal,
 		SummaryWarnings: summary,
 	}
+	if len(impacts) >= 1 {
+		res.TeamA = impacts[0]
+	}
+	if len(impacts) >= 2 {
+		res.TeamB = impacts[1]
+	}
+	return res
 }
 
 func (s *SalaryCapService) evaluateTeamSide(
 	team entity.TeamWithPayroll,
-	outgoingUSD int64,
-	incomingUSD int64,
+	outgoingPlayers []entity.Player,
+	incomingPlayers []entity.Player,
 ) entity.TeamSalaryImpact {
+	outgoingUSD := sumSalaries(outgoingPlayers)
+	incomingUSD := sumSalaries(incomingPlayers)
 	postPayroll := team.TotalPayrollUSD - outgoingUSD + incomingUSD
 	preStatus := s.ClassifyPayroll(team.TotalPayrollUSD)
 	postStatus := s.ClassifyPayroll(postPayroll)
+
+	isSecondApron := s.thresholds.SecondApronUSD > 0 &&
+		(team.TotalPayrollUSD >= s.thresholds.SecondApronUSD || postPayroll >= s.thresholds.SecondApronUSD)
 
 	var maxIncoming int64
 	var matchValid bool
@@ -113,8 +157,39 @@ func (s *SalaryCapService) evaluateTeamSide(
 		// Teams finishing at or under the salary cap can absorb incoming salary with cap space.
 		maxIncoming = s.thresholds.SalaryCapUSD - (team.TotalPayrollUSD - outgoingUSD)
 		matchValid = true
+	} else if isSecondApron {
+		// Second Apron CBA rules:
+		// 1) 100% outgoing matching (cannot take back even $1 more than outgoing salary).
+		// 2) No salary aggregation (cannot combine 2+ outgoing salaries to acquire a higher-salaried player).
+		maxIncoming = outgoingUSD
+		matchValid = true
+		if incomingUSD > outgoingUSD {
+			matchValid = false
+			fillerNeeded = incomingUSD - outgoingUSD
+			warnings = append(warnings, fmt.Sprintf(
+				"Second Apron violation: %s cannot take back more salary (%s) than it sends out (%s). Cut or add at least %s in outgoing salary (100%% matching).",
+				team.Abbreviation,
+				formatMillions(incomingUSD),
+				formatMillions(outgoingUSD),
+				formatMillions(fillerNeeded),
+			))
+		}
+		if len(outgoingPlayers) >= 2 && len(incomingPlayers) >= 1 {
+			maxOutSingle := maxPlayerSalary(outgoingPlayers)
+			maxInSingle := maxPlayerSalary(incomingPlayers)
+			if maxInSingle > maxOutSingle {
+				matchValid = false
+				warnings = append(warnings, fmt.Sprintf(
+					"Second Apron aggregation violation: %s cannot combine %d outgoing contracts to acquire a %s player (largest single outgoing contract is %s).",
+					team.Abbreviation,
+					len(outgoingPlayers),
+					formatMillions(maxInSingle),
+					formatMillions(maxOutSingle),
+				))
+			}
+		}
 	} else {
-		// Over-the-cap teams must stay within 125% + $250K of outgoing salary.
+		// Standard over-the-cap teams must stay within 125% + $250K of outgoing salary.
 		maxIncoming = int64(math.Floor(float64(outgoingUSD)*salaryMatchMultiplier)) + salaryMatchBufferUSD
 		if incomingUSD <= maxIncoming {
 			matchValid = true
@@ -138,6 +213,11 @@ func (s *SalaryCapService) evaluateTeamSide(
 	}
 
 	switch postStatus {
+	case entity.CapStatusOverSecondApron:
+		warnings = append(warnings, fmt.Sprintf(
+			"Warning: %s post-trade payroll (%s) exceeds the Second Apron (%s) — 100%% matching & no aggregation enforced.",
+			team.Abbreviation, formatMillions(postPayroll), formatMillions(s.thresholds.SecondApronUSD),
+		))
 	case entity.CapStatusOverFirstApron:
 		warnings = append(warnings, fmt.Sprintf(
 			"Warning: %s post-trade payroll (%s) exceeds the First Apron (%s).",
@@ -180,6 +260,16 @@ func sumSalaries(players []entity.Player) int64 {
 		total += p.SalaryUSD
 	}
 	return total
+}
+
+func maxPlayerSalary(players []entity.Player) int64 {
+	var best int64
+	for _, p := range players {
+		if p.SalaryUSD > best {
+			best = p.SalaryUSD
+		}
+	}
+	return best
 }
 
 func formatMillions(usd int64) string {

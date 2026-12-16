@@ -63,11 +63,23 @@ This checklist breaks [spec.md](../spec.md) and [design.md](./design.md) into sm
 - [ ] End-to-end local smoke test: add your Gemini API key in `.env`, run `make docker-up && make seed`, pass Turnstile + SVG CAPTCHA gate, and test Mode 1a, Mode 1b, and Mode 2 in the browser.
 - [x] Write a clean, portfolio-ready `README.md` with architecture diagram, local setup instructions, CSV import guide, and deployment notes.
 
-## Phase 9: Production Deployment Strategy & Rollout (Next Phase)
-- [ ] Prepare production environment templates (`backend/.env.prod.example`, `frontend/.env.prod.example`) and `docker-compose.prod.yml` (with Caddy/TLS option for VPS).
-- [ ] Configure production security flags: `COOKIE_SECURE=true`, strict `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS=true`, and real Cloudflare Turnstile domain keys.
-- [ ] Provision production PostgreSQL (e.g., Neon / Supabase / Railway) and run SQL migrations + `cmd/seed` (or `cmd/importcsv` with fresh Basketball-Reference CSVs).
-- [ ] Deploy Go backend (Render / Fly.io / Railway or VPS) and verify `/health` and `/ready` over HTTPS.
-- [ ] Deploy Next.js frontend (Vercel or VPS) pointing `NEXT_PUBLIC_API_URL` to the production Go API.
-- [ ] Run live production smoke test (real Cloudflare Turnstile + SVG CAPTCHA + rate limit check + Gemini trade evaluation) and set Gemini API quota/budget alerts.
+## Phase 9: Production Deployment & Observability (Completed)
+- [x] Configure production security flags: `COOKIE_SECURE=true`, `COOKIE_SAMESITE=None`, strict `CORS_ALLOWED_ORIGINS`, `TRUST_PROXY_HEADERS=true`, `VIP_PASSCODE`, and real Cloudflare Turnstile domain keys.
+- [x] Provision production PostgreSQL on **Neon** and seed all 30 teams, 531 live ESPN players, and 27 historical trades.
+- [x] Deploy Go backend to **Google Cloud Run (`us-central1`, Always Free tier)** and verify `/health` and `/ready` over HTTPS.
+- [x] Deploy Next.js frontend to **Vercel** (`https://bballtrade.vercel.app`) pointing `NEXT_PUBLIC_API_URL` to Cloud Run.
+- [x] Upgrade backend logging to Google Cloud Logging-compatible structured JSON (`severity`/`message`, `RequestLogger`, Turnstile & Trade error logs) and add production screenshots to `README.md`.
+
+## Phase 10: v2 Features (Spec-Driven Development — Completed)
+- [x] **10a. GitHub Actions CI**: Add `.github/workflows/ci.yml` running `go vet ./...`, `go test -race -count=1 ./...`, and `frontend` `npm run build` on push/PR to `main` (no auto-sync cron).
+- [x] **10b. Second Apron CBA Rules (`$188.931M`)**:
+  - Add `SecondApronUSD` (`SECOND_APRON_USD`, default `188_931_000`) to config, `SalaryCapService`, and `SalaryCapBar` UI.
+  - Enforce **100% outgoing matching** (zero 125% + \$250K cushion) and **no salary aggregation** for teams over the Second Apron, with full unit tests.
+- [x] **10c. Compact Stateless Shareable Trade Links**:
+  - Implement compact `?t=` encoder/decoder (`frontend/src/lib/shareLink.ts`, ~70–120 chars, zero DB writes / zero paid shortener).
+  - Add **Copy trade link** button in Mode 2 and automatic trade hydration from URL on page load.
+- [x] **10d. Unlimited Multi-Team Trade Machine (2 to 30 NBA Teams)**:
+  - Generalize `SalaryCapService` with `EvaluateMultiTeamTrade` (any number of unique teams `2 <= N <= 30`, per-team outgoing/incoming + Second Apron checks + unit tests).
+  - Extend `POST /v1/trades/evaluate` DTO & `TradeUseCase` to accept N teams (`2 <= N <= 30`) with per-asset destinations (`to_team_id`), smart bench-filler pruning (so even 7-team blockbusters stay ~1.5–2k input tokens), and per-team `team_grades[]` (`A+`–`F`) when `teams.length > 2` (while keeping the 0–100 meter for 2-team trades).
+  - Update Mode 2 UI with **+ Add team** (unlimited unique teams up to all 30), per-player/pick destination selector when 3+ teams are active, compact multi-team salary delta strip, and a multi-team grade report card.
 

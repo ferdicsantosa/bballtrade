@@ -66,6 +66,7 @@ func main() {
 		cfg.SalaryCap.SalaryCapUSD,
 		cfg.SalaryCap.LuxuryTaxUSD,
 		cfg.SalaryCap.FirstApronUSD,
+		cfg.SalaryCap.SecondApronUSD,
 	)
 
 	// Repositories
